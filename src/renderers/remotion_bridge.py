@@ -1,0 +1,129 @@
+"""
+RepoTutor Remotion Bridge
+-------------------------
+Serializes SceneSpec evidence into props JSON and renders code-walkthrough
+and contributor terminal scenes via `npx remotion render`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+from src.config import EvidenceRef, SceneSpec
+
+
+def extract_source_lines(repo_dir: Path, evidence: EvidenceRef) -> str:
+    """Extract exact source lines from `repo_dir` using an EvidenceRef."""
+    file_path = (repo_dir / evidence.file_path).resolve()
+    if not file_path.is_file():
+        return f"# Missing file: {evidence.file_path}"
+    lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = max(1, evidence.start_line) - 1
+    end = min(len(lines), evidence.end_line)
+    return "\n".join(lines[start:end])
+
+
+def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path:
+    """Create `<scene_id>_props.json` for Remotion."""
+    code = ""
+    file_path = ""
+    language = "python"
+    highlight_lines: list[int] = [1, 2, 3]
+
+    if scene.evidence:
+        ev = scene.evidence[0]
+        code = extract_source_lines(repo_dir, ev)
+        file_path = ev.file_path
+        ext = Path(file_path).suffix.lower()
+        language = {
+            ".py": "python",
+            ".ts": "typescript",
+            ".tsx": "typescript",
+            ".js": "javascript",
+            ".jsx": "javascript",
+            ".go": "go",
+            ".rs": "rust",
+        }.get(ext, "text")
+        highlight_lines = list(range(1, min(8, len(code.splitlines()) + 1)))
+
+    props = {
+        "code": code or scene.narration_script,
+        "language": language,
+        "filePath": file_path or "README.md",
+        "highlightLines": highlight_lines,
+        "title": scene.title,
+        "durationSec": float(scene.duration_sec or 10.0),
+        "sceneId": scene.scene_id,
+        "sceneKind": scene.scene_kind,
+        "setupCommands": scene.visual_brief.get("setup_commands", []),
+        "testCommands": scene.visual_brief.get("test_commands", []),
+    }
+
+    props_path = video_dir / f"{scene.scene_id}_props.json"
+    props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    return props_path
+
+
+def run_remotion_render(
+    props_path: Path,
+    output_mp4: Path,
+) -> Optional[Path]:
+    """Run `npx remotion render src/index.ts RepoTutorScene`."""
+    remotion_dir = Path(__file__).resolve().parent.parent.parent / "remotion"
+    cmd = [
+        "npx",
+        "remotion",
+        "render",
+        "src/index.ts",
+        "RepoTutorScene",
+        str(output_mp4.resolve()),
+        "--props",
+        str(props_path.resolve()),
+        "--overwrite",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(remotion_dir),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            print(f"Remotion render failed:\n{result.stderr[-800:]}")
+            return None
+        if output_mp4.exists() and output_mp4.stat().st_size > 0:
+            return output_mp4
+        return None
+    except subprocess.TimeoutExpired:
+        print("Remotion render timed out")
+        return None
+    except Exception as e:
+        print(f"Remotion error: {e}")
+        return None
+
+
+async def render_remotion_scene(
+    scene: SceneSpec,
+    repo_dir: Path,
+    out_dir: Path,
+    max_retries: int = 2,
+) -> Path:
+    """Render a Remotion scene from SceneSpec and update `scene.video_path`."""
+    video_dir = out_dir / "video"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    output_mp4 = video_dir / f"{scene.scene_id}.mp4"
+    props_path = create_props_json(scene, repo_dir, video_dir)
+
+    for attempt in range(max_retries):
+        rendered = run_remotion_render(props_path, output_mp4)
+        if rendered:
+            scene.video_path = str(rendered.relative_to(out_dir))
+            print(f"✓ Remotion rendered: {rendered}")
+            return rendered
+        print(f"Remotion attempt {attempt + 1} failed, retrying...")
+
+    raise RuntimeError(f"Failed to render Remotion scene {scene.scene_id} after {max_retries} attempts")
