@@ -57,6 +57,16 @@ class RepoKnowledgeBase(BaseModel):
     test_commands: list[str] = Field(default_factory=list)
 
 
+class SceneBeat(BaseModel):
+    """Sentence-level audio & visual beat inside a SceneSpec."""
+    beat_id: str
+    order: int
+    text: str
+    start_sec: float
+    end_sec: float
+    duration_sec: float
+
+
 class SceneSpec(BaseModel):
     """Single narrated visual scene (Manim conceptual or Remotion code walkthrough)."""
     scene_id: str
@@ -77,6 +87,7 @@ class SceneSpec(BaseModel):
     audio_path: Optional[str] = None
     subtitle_path: Optional[str] = None
     video_path: Optional[str] = None
+    beats: list[SceneBeat] = Field(default_factory=list)
     evidence: list[EvidenceRef] = Field(default_factory=list)
     visual_brief: dict = Field(default_factory=dict)
 

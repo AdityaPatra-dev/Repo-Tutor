@@ -49,11 +49,27 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
         }.get(ext, "text")
         highlight_lines = list(range(1, min(8, len(code.splitlines()) + 1)))
 
+    total_lines = max(1, len(code.splitlines()))
+    beats_payload = []
+    if scene.beats:
+        num_beats = len(scene.beats)
+        window = max(4, min(8, total_lines // max(1, num_beats) + 2))
+        for i, b in enumerate(scene.beats):
+            start_idx = min(total_lines, max(1, int(i * total_lines / num_beats) + 1))
+            end_idx = min(total_lines, start_idx + window - 1)
+            beats_payload.append({
+                "startSec": b.start_sec,
+                "endSec": b.end_sec,
+                "caption": b.text,
+                "highlightLines": list(range(start_idx, end_idx + 1)),
+            })
+
     props = {
         "code": code or scene.narration_script,
         "language": language,
         "filePath": file_path or "README.md",
         "highlightLines": highlight_lines,
+        "beats": beats_payload,
         "title": scene.title,
         "durationSec": float(scene.duration_sec or 10.0),
         "sceneId": scene.scene_id,

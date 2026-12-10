@@ -82,53 +82,102 @@ def _generate_srt(narration_script: str, duration_sec: float) -> str:
     return "\n".join(srt_lines)
 
 
+def _split_sentences(text: str) -> list[str]:
+    import re
+    parts = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    return parts or [text.strip()]
+
+
+def _format_srt_ts(seconds: float) -> str:
+    hrs = int(seconds // 3600)
+    mins = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    ms = int(round((seconds - int(seconds)) * 1000))
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
 async def _synthesize_scene(
     scene: SceneSpec,
     audio_dir: Path,
     voice: str,
-) -> tuple[Optional[Path], Optional[Path], Optional[float]]:
+) -> tuple[Optional[Path], Optional[Path], Optional[float], list]:
     """
-    Synthesize audio for a single scene.
-    Returns (audio_path, subtitle_path, duration_sec) or (None, None, None) on failure.
+    Synthesize per-sentence audio beats for a scene, concatenate into one MP3,
+    and return (audio_path, subtitle_path, total_duration_sec, beats).
     """
+    import json
+    import tempfile
+    from src.config import SceneBeat
+
     script_hash = _hash_script(scene.narration_script, voice)
-    audio_filename = f"{scene.scene_id}_{script_hash}.mp3"
-    srt_filename = f"{scene.scene_id}_{script_hash}.srt"
+    audio_path = audio_dir / f"{scene.scene_id}_{script_hash}.mp3"
+    srt_path = audio_dir / f"{scene.scene_id}_{script_hash}.srt"
+    beats_path = audio_dir / f"{scene.scene_id}_{script_hash}.beats.json"
 
-    audio_path = audio_dir / audio_filename
-    srt_path = audio_dir / srt_filename
-
-    # Skip if both files already exist
-    if audio_path.exists() and srt_path.exists():
+    if audio_path.exists() and srt_path.exists() and beats_path.exists():
         duration = _get_mp3_duration(audio_path)
         if duration and duration > 0:
-            return audio_path, srt_path, duration
+            raw_beats = json.loads(beats_path.read_text(encoding="utf-8"))
+            return audio_path, srt_path, duration, [SceneBeat(**b) for b in raw_beats]
 
-    # Generate audio using edge-tts
+    sentences = _split_sentences(scene.narration_script)
+    beat_files: list[Path] = []
+    beats: list[SceneBeat] = []
+    srt_lines: list[str] = []
+    cursor = 0.0
+
     try:
-        communicate = edge_tts.Communicate(scene.narration_script, voice)
-        await communicate.save(str(audio_path))
+        for idx, sentence in enumerate(sentences, start=1):
+            beat_mp3 = audio_dir / f"{scene.scene_id}_{script_hash}_b{idx:02d}.mp3"
+            communicate = edge_tts.Communicate(sentence, voice)
+            await communicate.save(str(beat_mp3))
+            dur = _get_mp3_duration(beat_mp3) or 3.0
+            beat_files.append(beat_mp3)
+            start_sec = round(cursor, 3)
+            end_sec = round(cursor + dur, 3)
+            beats.append(
+                SceneBeat(
+                    beat_id=f"{scene.scene_id}_b{idx:02d}",
+                    order=idx,
+                    text=sentence,
+                    start_sec=start_sec,
+                    end_sec=end_sec,
+                    duration_sec=round(dur, 3),
+                )
+            )
+            srt_lines.extend([
+                str(idx),
+                f"{_format_srt_ts(start_sec)} --> {_format_srt_ts(end_sec)}",
+                sentence,
+                "",
+            ])
+            cursor = end_sec
+
+        # Concatenate beat MP3s cleanly into final scene MP3
+        if len(beat_files) == 1:
+            beat_files[0].replace(audio_path)
+        else:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as lf:
+                for bf in beat_files:
+                    lf.write(f"file '{bf.resolve()}'\n")
+                list_path = lf.name
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path, "-c", "copy", str(audio_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            Path(list_path).unlink(missing_ok=True)
+            for bf in beat_files:
+                bf.unlink(missing_ok=True)
+
+        total_dur = _get_mp3_duration(audio_path) or cursor
+        srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
+        beats_path.write_text(json.dumps([b.model_dump() for b in beats], indent=2), encoding="utf-8")
+        return audio_path, srt_path, total_dur, beats
     except Exception as e:
         print(f"  ✗ Failed to synthesize audio for {scene.scene_id}: {e}")
-        return None, None, None
-
-    # Verify audio was created and get duration
-    duration = _get_mp3_duration(audio_path)
-    if not duration or duration <= 0:
-        print(f"  ✗ Could not measure duration for {audio_path}")
-        if audio_path.exists():
-            audio_path.unlink()
-        return None, None, None
-
-    # Generate SRT subtitle
-    srt_content = _generate_srt(scene.narration_script, duration)
-    try:
-        srt_path.write_text(srt_content, encoding="utf-8")
-    except Exception as e:
-        print(f"  ✗ Failed to write SRT for {scene.scene_id}: {e}")
-        return None, None, None
-
-    return audio_path, srt_path, duration
+        return None, None, None, []
 
 
 async def synthesize_course_audio(
@@ -162,14 +211,15 @@ async def synthesize_course_audio(
             processed += 1
             print(f"  [{processed}/{total_scenes}] {scene.scene_id}...", end=" ")
 
-            audio_path, srt_path, duration = await _synthesize_scene(scene, audio_dir, voice)
+            audio_path, srt_path, duration, beats = await _synthesize_scene(scene, audio_dir, voice)
 
             if audio_path and srt_path and duration:
                 # Store relative paths from output_dir
                 scene.audio_path = str(audio_path.relative_to(output_dir))
                 scene.subtitle_path = str(srt_path.relative_to(output_dir))
                 scene.duration_sec = duration
-                print(f"✓ ({duration:.1f}s)")
+                scene.beats = beats
+                print(f"✓ ({duration:.1f}s, {len(beats)} beats)")
             else:
                 print("✗ failed")
 

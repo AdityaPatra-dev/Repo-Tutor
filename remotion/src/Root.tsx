@@ -4,11 +4,19 @@ import { CodeWalkthrough } from "./components/CodeWalkthrough";
 import { FolderTree } from "./components/FolderTree";
 import { ContributeTerminal } from "./components/ContributeTerminal";
 
+export interface CodeBeat {
+  startSec: number;
+  endSec: number;
+  caption: string;
+  highlightLines: number[];
+}
+
 export interface SceneProps {
   code?: string;
   language?: string;
   filePath?: string;
   highlightLines?: number[];
+  beats?: CodeBeat[];
   title?: string;
   durationSec?: number;
   sceneId?: string;
@@ -48,6 +56,7 @@ export const RepoTutorScene: React.FC<SceneProps> = (props) => {
           language={props.language || "python"}
           filePath={props.filePath || "src/main.py"}
           highlightLines={props.highlightLines || []}
+          beats={props.beats || []}
           sceneId={props.sceneId || "scene"}
           title={props.title || ""}
         />

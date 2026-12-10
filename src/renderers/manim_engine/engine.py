@@ -124,49 +124,125 @@ def _extract_scene_class_name(code: str) -> Optional[str]:
         return match.group(1)
     return None
 
-def _deterministic_manim_code(scene: SceneSpec, scene_class_name: str, duration_sec: float) -> str:
-    """Clean ZacharyLLM-style animated Manim fallback with continuous data-packet flow."""
-    title = scene.title.replace('"', "'")[:48]
-    nodes = scene.visual_brief.get("nodes") or scene.visual_brief.get("concepts") or [
-        "Input", "Core Logic", "Output"
+def _deterministic_beat_code(
+    scene: SceneSpec,
+    beat_idx: int,
+    beat_text: str,
+    scene_class_name: str,
+    duration_sec: float,
+) -> str:
+    """Distinct per-beat ZacharyLLM-style Manim choreography (no static slideshow)."""
+    title = scene.title.replace('"', "'")[:46]
+    cap = beat_text.replace('"', "'")[:74]
+    raw_nodes = scene.visual_brief.get("nodes") or scene.visual_brief.get("concepts") or [
+        "Input", "Core Logic", "Processor", "Output"
     ]
-    nodes = [str(n).replace('"', "'")[:22] for n in nodes[:4]]
-    return f'''
+    nodes = [str(n).replace('"', "'")[:22] for n in raw_nodes[:4]]
+    while len(nodes) < 3:
+        nodes.append(f"Step {len(nodes)+1}")
+
+    mode = beat_idx % 4
+    if mode == 0:
+        # Beat 0: Central concept expands into 3 pillars
+        return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
-        self.setup_layout("{title}", "System flow & component relationships")
-        boxes = VGroup(*[
-            self.make_node(label, color=col)
-            for label, col in zip({nodes!r}, [BLUE_C, TEAL_C, GREEN_C, PURPLE_C])
-        ])
-        boxes.arrange(RIGHT, buff=0.75).move_to(ORIGIN)
-        if boxes.width > 11.5:
-            boxes.scale_to_fit_width(11.5)
-        arrows = VGroup(*[
-            self.connect_nodes(boxes[i], boxes[i + 1], color=YELLOW_C)
-            for i in range(len(boxes) - 1)
-        ])
-        self.play(LaggedStart(*[FadeIn(b, shift=UP * 0.2) for b in boxes], lag_ratio=0.2), run_time=1.4)
-        if len(arrows) > 0:
-            self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2), run_time=1.0)
-        elapsed = 2.4
-        step = 0
-        while elapsed < {duration_sec:.2f} - 1.5:
-            if len(arrows) > 0:
-                idx = step % len(arrows)
-                dot = Dot(color=YELLOW_C, radius=0.09).move_to(arrows[idx].get_start())
-                self.play(MoveAlongPath(dot, arrows[idx]), Indicate(boxes[idx + 1], color=YELLOW_C), run_time=1.2)
-                self.remove(dot)
-                elapsed += 1.2
-            else:
-                idx = step % len(boxes)
-                self.play(Indicate(boxes[idx], color=YELLOW_C), run_time=1.2)
-                elapsed += 1.2
-            self.wait(0.6)
-            elapsed += 0.6
-            step += 1
-        self.wait(max(0.5, {duration_sec:.2f} - elapsed))
+        self.setup_layout("{title}", "{cap}")
+        hub = self.make_node("{nodes[0]}", color=BLUE_C, font_size=24).move_to(UP * 0.9)
+        children = VGroup(*[
+            self.make_node(lbl, color=col, font_size=19)
+            for lbl, col in zip({nodes[:3]!r}, [TEAL_C, GREEN_C, PURPLE_C])
+        ]).arrange(RIGHT, buff=0.6).move_to(DOWN * 0.9)
+        if children.width > 11.2:
+            children.scale_to_fit_width(11.2)
+        arrows = VGroup(*[self.connect_nodes(hub, c, color=YELLOW_C) for c in children])
+        self.play(FadeIn(hub, scale=0.85), run_time=0.9)
+        self.play(Indicate(hub, color=YELLOW_C), run_time=0.8)
+        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.15),
+                  LaggedStart(*[FadeIn(c, shift=UP * 0.25) for c in children], lag_ratio=0.15), run_time=1.3)
+        elapsed = 3.0
+        for idx in range(len(children)):
+            if elapsed >= {duration_sec:.2f} - 0.8:
+                break
+            dot = Dot(color=YELLOW_C, radius=0.09).move_to(arrows[idx].get_start())
+            self.play(MoveAlongPath(dot, arrows[idx]), Indicate(children[idx], color=YELLOW_C), run_time=1.0)
+            self.remove(dot)
+            elapsed += 1.0
+        self.wait(max(0.4, {duration_sec:.2f} - elapsed))
 '''
+    elif mode == 1:
+        # Beat 1: End-to-end horizontal pipeline with glowing packet flow
+        return f'''
+class {scene_class_name}(TeachingScene):
+    def construct(self):
+        self.setup_layout("{title}", "{cap}")
+        boxes = VGroup(*[
+            self.make_node(lbl, color=col)
+            for lbl, col in zip({nodes!r}, [BLUE_C, TEAL_C, GREEN_C, ORANGE])
+        ]).arrange(RIGHT, buff=0.65).move_to(ORIGIN)
+        if boxes.width > 11.4:
+            boxes.scale_to_fit_width(11.4)
+        arrows = VGroup(*[self.connect_nodes(boxes[i], boxes[i+1], color=YELLOW_C) for i in range(len(boxes)-1)])
+        self.play(LaggedStart(*[FadeIn(b, shift=RIGHT * 0.2) for b in boxes], lag_ratio=0.18), run_time=1.3)
+        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.18), run_time=0.9)
+        elapsed = 2.2
+        step = 0
+        while elapsed < {duration_sec:.2f} - 1.1:
+            idx = step % len(arrows)
+            dot = Dot(color=YELLOW_C, radius=0.09).move_to(arrows[idx].get_start())
+            self.play(MoveAlongPath(dot, arrows[idx]), Circumscribe(boxes[idx+1], color=YELLOW_C), run_time=1.1)
+            self.remove(dot)
+            elapsed += 1.1
+            step += 1
+        self.wait(max(0.4, {duration_sec:.2f} - elapsed))
+'''
+    elif mode == 2:
+        # Beat 2: Focus zoom on core node + orbiting sub-steps
+        focus = nodes[min(1, len(nodes)-1)]
+        others = [n for n in nodes if n != focus][:3] or ["Inputs", "State", "Result"]
+        return f'''
+class {scene_class_name}(TeachingScene):
+    def construct(self):
+        self.setup_layout("{title}", "{cap}")
+        core = self.make_node("{focus}", color=YELLOW_C, font_size=26).move_to(LEFT * 2.5)
+        targets = VGroup(*[
+            self.make_node(lbl, color=col, font_size=19)
+            for lbl, col in zip({others!r}, [BLUE_C, TEAL_C, GREEN_C])
+        ]).arrange(DOWN, buff=0.45).move_to(RIGHT * 2.5)
+        arrows = VGroup(*[Arrow(core.get_right(), t.get_left(), buff=0.12, color=TEAL_C) for t in targets])
+        self.play(FadeIn(core, scale=1.1), run_time=0.9)
+        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2),
+                  LaggedStart(*[FadeIn(t, shift=LEFT * 0.2) for t in targets], lag_ratio=0.2), run_time=1.4)
+        elapsed = 2.3
+        step = 0
+        while elapsed < {duration_sec:.2f} - 1.0:
+            t = targets[step % len(targets)]
+            self.play(Indicate(t, color=YELLOW_C, scale_factor=1.12), run_time=1.0)
+            elapsed += 1.0
+            step += 1
+        self.wait(max(0.4, {duration_sec:.2f} - elapsed))
+'''
+    else:
+        # Beat 3+: Convergence into final output / takeaway
+        return f'''
+class {scene_class_name}(TeachingScene):
+    def construct(self):
+        self.setup_layout("{title}", "{cap}")
+        inputs = VGroup(*[
+            self.make_node(lbl, color=col, font_size=19)
+            for lbl, col in zip({nodes[:3]!r}, [BLUE_C, TEAL_C, PURPLE_C])
+        ]).arrange(DOWN, buff=0.4).move_to(LEFT * 2.8)
+        out = self.make_node("Key Result", color=GREEN_C, font_size=24).move_to(RIGHT * 2.6)
+        arrows = VGroup(*[Arrow(inp.get_right(), out.get_left(), buff=0.14, color=YELLOW_C) for inp in inputs])
+        self.play(LaggedStart(*[FadeIn(i, shift=RIGHT * 0.2) for i in inputs], lag_ratio=0.15), run_time=1.1)
+        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.15), FadeIn(out, scale=0.9), run_time=1.2)
+        self.play(Circumscribe(out, color=GREEN_C), run_time=1.0)
+        self.wait(max(0.4, {duration_sec:.2f} - 3.3))
+'''
+
+
+def _deterministic_manim_code(scene: SceneSpec, scene_class_name: str, duration_sec: float) -> str:
+    return _deterministic_beat_code(scene, 1, scene.narration_script, scene_class_name, duration_sec)
 
 
 async def _generate_manim_code(
@@ -209,6 +285,7 @@ def _run_manim(scene_file: Path, scene_class: str, quality: str = "l", output_di
     cmd = [
         manim_bin,
         f"-q{quality}",
+        "--progress_bar", "none",
         str(scene_file.resolve()),
         scene_class,
         "--media_dir", str((output_dir / "media").resolve()),
@@ -217,10 +294,11 @@ def _run_manim(scene_file: Path, scene_class: str, quality: str = "l", output_di
     try:
         result = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             cwd=scene_file.parent,
-            timeout=300,
+            timeout=90,
         )
 
         if result.returncode == 0:
@@ -264,6 +342,50 @@ def _check_bounding_box_overlap(scene_file: Path, scene_class: str) -> tuple[boo
     except Exception as e:
         return True, f"Layout check error: {e}"
 
+async def _render_beat_clip(
+    scene: SceneSpec,
+    beat_idx: int,
+    beat_text: str,
+    beat_dur: float,
+    video_dir: Path,
+    quality: str,
+    use_llm: bool,
+) -> Path:
+    """Render one short (6-12s) beat clip with LLM + auto-fix or distinct beat fallback."""
+    import os
+    import shutil
+
+    class_name = f"{scene.scene_id.replace('-', '_').title().replace('_', '')}B{beat_idx}Scene"
+    py_file = video_dir / f"{scene.scene_id}_b{beat_idx:02d}.py"
+    out_mp4 = video_dir / f"{scene.scene_id}_b{beat_idx:02d}.mp4"
+    has_llm = use_llm and bool(os.getenv("LLM_API_KEY") or os.getenv("LLM_BASE_URL"))
+
+    if has_llm:
+        beat_scene = scene.model_copy(update={"narration_script": beat_text, "duration_sec": beat_dur})
+        err_fb = ""
+        for attempt in range(1, 3):
+            code = await _generate_manim_code(beat_scene, beat_dur, err_fb, class_name)
+            actual_cls = _extract_scene_class_name(code) or class_name
+            py_file.write_text(f"{TEACHING_SCENE_BASE}\n\n{code}")
+            ok, stderr, vp = _run_manim(py_file, actual_cls, quality, video_dir)
+            if ok and vp:
+                has_issues, fb = _check_bounding_box_overlap(py_file, actual_cls)
+                if not has_issues or attempt == 2:
+                    shutil.copy2(vp, out_mp4)
+                    return out_mp4
+                err_fb = f"Layout check failed: {fb}"
+            else:
+                err_fb = f"Manim error:\n{stderr[-600:]}"
+
+    fallback_code = _deterministic_beat_code(scene, beat_idx, beat_text, class_name, beat_dur)
+    py_file.write_text(f"{TEACHING_SCENE_BASE}\n\n{fallback_code}")
+    ok, stderr, vp = _run_manim(py_file, class_name, quality, video_dir)
+    if ok and vp:
+        shutil.copy2(vp, out_mp4)
+        return out_mp4
+    raise RuntimeError(f"Failed to render beat {beat_idx} of {scene.scene_id}: {stderr}")
+
+
 async def render_manim_scene(
     scene: SceneSpec,
     out_dir: Path,
@@ -272,29 +394,38 @@ async def render_manim_scene(
     max_retries: int = 3,
     use_llm: bool = True,
 ) -> Path:
-    """
-    Render a Manim scene from SceneSpec.
-
-    Args:
-        scene: SceneSpec with visual_brief, narration_script, duration_sec
-        out_dir: Base output directory (e.g., output/pocketflow-tutorial)
-        skip_vlm: If True, skip VLM check and use deterministic bounding box check
-        quality: Manim quality flag (l=low/480p, m=medium/720p, h=high/1080p)
-        max_retries: Maximum auto-fix attempts
-        use_llm: Whether to use LLM for code generation
-
-    Returns:
-        Path to the rendered MP4 video
-
-    Updates scene.video_path with relative path from out_dir.
-    """
+    """Render a Manim scene from SceneSpec (multi-beat when scene.beats is populated)."""
     video_dir = out_dir / "video"
     video_dir.mkdir(parents=True, exist_ok=True)
-
+    output_video = video_dir / f"{scene.scene_id}.mp4"
     duration = scene.duration_sec or 15.0
+
+    if scene.beats and len(scene.beats) >= 2:
+        print(f"  Rendering {scene.scene_id} across {len(scene.beats)} synced beats ({duration:.1f}s)...")
+        beat_mp4s: list[Path] = []
+        for idx, b in enumerate(scene.beats):
+            print(f"    Beat {idx+1}/{len(scene.beats)} ({b.duration_sec:.1f}s)...")
+            clip = await _render_beat_clip(
+                scene, idx, b.text, max(2.5, b.duration_sec), video_dir, quality, use_llm
+            )
+            beat_mp4s.append(clip)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as lf:
+            for p in beat_mp4s:
+                lf.write(f"file '{p.resolve()}'\n")
+            list_path = lf.name
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path, "-c", "copy", str(output_video)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        Path(list_path).unlink(missing_ok=True)
+        scene.video_path = str(output_video.relative_to(out_dir))
+        print(f"    ✓ Rendered multi-beat scene: {output_video}")
+        return output_video
+
     scene_class_name = scene.scene_id.replace('-', '_').title().replace('_', '') + "Scene"
     scene_file = video_dir / f"{scene.scene_id}.py"
-    output_video = video_dir / f"{scene.scene_id}.mp4"
 
     print(f"  Rendering {scene.scene_id} (target: {duration:.1f}s)...")
 
@@ -360,18 +491,19 @@ async def render_manim_scene(
     raise RuntimeError(f"Unexpected exit from render loop for {scene.scene_id}")
 
 async def render_all_manim_scenes(
-    scenes: list[Spec],
+    scenes: list[SceneSpec],
     out_dir: Path,
     skip_vlm: bool = False,
     quality: str = "l",
     max_retries: int = 3,
+    use_llm: bool = True,
 ) -> list[Path]:
     """Render multiple Manim scenes sequentially."""
     results = []
     for scene in scenes:
         if scene.renderer == "manim":
             try:
-                video_path = await render_manim_scene(scene, out_dir, skip_vlm, quality, max_retries)
+                video_path = await render_manim_scene(scene, out_dir, skip_vlm, quality, max_retries, use_llm)
                 results.append(video_path)
             except Exception as e:
                 print(f"  ✗ Failed to render {scene.scene_id}: {e}")
