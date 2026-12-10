@@ -15,10 +15,11 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from src.assets.library import resolve_icon_path
 from src.config import SceneSpec
 from src.llm.client import simple_prompt, get_config
 
-# Base Manim scene class with grid layout system (adapted from Code2Video)
+# Base Manim scene class with premade SVG icons & diverse visual primitives
 TEACHING_SCENE_BASE = '''
 from manim import *
 import numpy as np
@@ -36,11 +37,25 @@ class TeachingScene(Scene):
             self.caption = Text(short_sub, font_size=20, color=GRAY_B).to_edge(DOWN, buff=0.3)
             self.add(self.caption)
 
-    def make_node(self, label, color=TEAL_C, font_size=20):
+    def make_node(self, label, color=TEAL_C, font_size=20, icon_path=""):
         short_lbl = (label[:24] + "..") if len(label) > 26 else label
         txt = Text(short_lbl, font_size=font_size, color=WHITE)
-        box = SurroundingRectangle(txt, buff=0.22, corner_radius=0.12, color=color, fill_color=color, fill_opacity=0.18, stroke_width=2.5)
-        return VGroup(box, txt)
+        content = txt
+        if icon_path:
+            try:
+                ico = SVGMobject(icon_path).set_height(0.42)
+                content = Group(ico, txt).arrange(RIGHT, buff=0.18)
+            except Exception:
+                content = txt
+        box = SurroundingRectangle(content, buff=0.22, corner_radius=0.12, color=color, fill_color=color, fill_opacity=0.16, stroke_width=2.5)
+        return Group(box, content)
+
+    def make_code_card(self, header, lines_list):
+        hdr = Text(header[:32], font_size=18, color=BLUE_C, weight=BOLD)
+        body_lines = [Text(l[:46], font="Monospace", font_size=16, color=GRAY_A) for l in lines_list[:5]]
+        inner = VGroup(hdr, *body_lines).arrange(DOWN, aligned_edge=LEFT, buff=0.12)
+        bg = SurroundingRectangle(inner, buff=0.28, corner_radius=0.14, color=BLUE_E, fill_color="#161b22", fill_opacity=0.95, stroke_width=2)
+        return VGroup(bg, inner)
 
     def connect_nodes(self, src, dst, color=YELLOW_C):
         return Arrow(src.get_edge_center(RIGHT if dst.get_x() > src.get_x() + 0.5 else DOWN),
@@ -111,7 +126,7 @@ Visual brief:
 
 Requirements:
 1. Call `self.setup_layout("{scene.title}", "{sentences[0][:75] if sentences else ''}")`
-2. Build nodes with `self.make_node(label, color=...)` and lay them out cleanly with `VGroup(...).arrange(...)` or `arrange_in_grid(..., buff=(0.8, 0.7))` centered at ORIGIN (scale to fit width <= 11.5 so nothing overlaps).
+2. Build nodes with `self.make_node(label, color=...)` or code cards with `self.make_code_card(header, lines_list)` and lay them out cleanly with `Group(...).arrange(...)` or `arrange_in_grid(..., buff=(0.8, 0.7))` centered at ORIGIN (scale to fit width <= 11.5 so nothing overlaps). Note: `make_node` returns a `Group`, so use `Group(...)` (not `VGroup(...)`) when grouping nodes.
 3. Animate continuously across the {duration_sec:.1f}s duration: reveal nodes with LaggedStart, grow arrows with GrowArrow, send glowing `Dot(color=YELLOW_C)` packets along arrows with `MoveAlongPath`, `Indicate` active nodes, and update the short 1-line caption with `self.set_caption(...)`. Never pause >2.5s without motion.
 Return ONLY the Python Scene class code.
 """
@@ -140,19 +155,20 @@ def _deterministic_beat_code(
     nodes = [str(n).replace('"', "'")[:22] for n in raw_nodes[:4]]
     while len(nodes) < 3:
         nodes.append(f"Step {len(nodes)+1}")
+    icons = [str(resolve_icon_path(n, default="pipeline") or "") for n in nodes]
 
     mode = beat_idx % 4
     if mode == 0:
-        # Beat 0: Central concept expands into 3 pillars
+        # Beat 0: Tech icon hub + layered stack reveal
         return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
-        hub = self.make_node("{nodes[0]}", color=BLUE_C, font_size=24).move_to(UP * 0.9)
-        children = VGroup(*[
-            self.make_node(lbl, color=col, font_size=19)
-            for lbl, col in zip({nodes[:3]!r}, [TEAL_C, GREEN_C, PURPLE_C])
-        ]).arrange(RIGHT, buff=0.6).move_to(DOWN * 0.9)
+        hub = self.make_node("{nodes[0]}", color=BLUE_C, font_size=24, icon_path="{icons[0]}").move_to(UP * 1.0)
+        children = Group(*[
+            self.make_node(lbl, color=col, font_size=19, icon_path=ip)
+            for lbl, col, ip in zip({nodes[:3]!r}, [TEAL_C, GREEN_C, PURPLE_C], {icons[:3]!r})
+        ]).arrange(RIGHT, buff=0.65).move_to(DOWN * 0.9)
         if children.width > 11.2:
             children.scale_to_fit_width(11.2)
         arrows = VGroup(*[self.connect_nodes(hub, c, color=YELLOW_C) for c in children])
@@ -171,73 +187,71 @@ class {scene_class_name}(TeachingScene):
         self.wait(max(0.4, {duration_sec:.2f} - elapsed))
 '''
     elif mode == 1:
-        # Beat 1: End-to-end horizontal pipeline with glowing packet flow
+        # Beat 1: Step-by-step timeline + animated glowing cursor
         return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
-        boxes = VGroup(*[
-            self.make_node(lbl, color=col)
-            for lbl, col in zip({nodes!r}, [BLUE_C, TEAL_C, GREEN_C, ORANGE])
-        ]).arrange(RIGHT, buff=0.65).move_to(ORIGIN)
-        if boxes.width > 11.4:
-            boxes.scale_to_fit_width(11.4)
-        arrows = VGroup(*[self.connect_nodes(boxes[i], boxes[i+1], color=YELLOW_C) for i in range(len(boxes)-1)])
-        self.play(LaggedStart(*[FadeIn(b, shift=RIGHT * 0.2) for b in boxes], lag_ratio=0.18), run_time=1.3)
-        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.18), run_time=0.9)
-        elapsed = 2.2
-        step = 0
-        while elapsed < {duration_sec:.2f} - 1.1:
-            idx = step % len(arrows)
-            dot = Dot(color=YELLOW_C, radius=0.09).move_to(arrows[idx].get_start())
-            self.play(MoveAlongPath(dot, arrows[idx]), Circumscribe(boxes[idx+1], color=YELLOW_C), run_time=1.1)
-            self.remove(dot)
+        track = Line(LEFT * 4.8, RIGHT * 4.8, color=GRAY_D, stroke_width=4).move_to(UP * 0.3)
+        self.play(Create(track), run_time=0.7)
+        steps = Group(*[
+            self.make_node(lbl, color=col, font_size=18, icon_path=ip)
+            for lbl, col, ip in zip({nodes[:4]!r}, [BLUE_C, TEAL_C, GREEN_C, ORANGE], {icons[:4]!r})
+        ]).arrange(RIGHT, buff=0.55).move_to(DOWN * 0.8)
+        if steps.width > 11.4:
+            steps.scale_to_fit_width(11.4)
+        dots = VGroup(*[Dot(point=np.array([s.get_x(), 0.3, 0]), color=col, radius=0.14) for s, col in zip(steps, [BLUE_C, TEAL_C, GREEN_C, ORANGE])])
+        self.play(LaggedStart(*[FadeIn(d, scale=0.5) for d in dots], lag_ratio=0.15),
+                  LaggedStart(*[FadeIn(s, shift=UP * 0.2) for s in steps], lag_ratio=0.15), run_time=1.4)
+        cursor = Dot(color=YELLOW_C, radius=0.18).move_to(dots[0].get_center())
+        self.play(FadeIn(cursor), run_time=0.3)
+        elapsed = 2.4
+        for idx in range(len(steps)):
+            if elapsed >= {duration_sec:.2f} - 0.8:
+                break
+            self.play(cursor.animate.move_to(dots[idx].get_center()), Indicate(steps[idx], color=YELLOW_C), run_time=1.1)
             elapsed += 1.1
-            step += 1
         self.wait(max(0.4, {duration_sec:.2f} - elapsed))
 '''
     elif mode == 2:
-        # Beat 2: Focus zoom on core node + orbiting sub-steps
+        # Beat 2: Code-card + live output transformation
         focus = nodes[min(1, len(nodes)-1)]
-        others = [n for n in nodes if n != focus][:3] or ["Inputs", "State", "Result"]
         return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
-        core = self.make_node("{focus}", color=YELLOW_C, font_size=26).move_to(LEFT * 2.5)
-        targets = VGroup(*[
-            self.make_node(lbl, color=col, font_size=19)
-            for lbl, col in zip({others!r}, [BLUE_C, TEAL_C, GREEN_C])
-        ]).arrange(DOWN, buff=0.45).move_to(RIGHT * 2.5)
-        arrows = VGroup(*[Arrow(core.get_right(), t.get_left(), buff=0.12, color=TEAL_C) for t in targets])
-        self.play(FadeIn(core, scale=1.1), run_time=0.9)
-        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2),
-                  LaggedStart(*[FadeIn(t, shift=LEFT * 0.2) for t in targets], lag_ratio=0.2), run_time=1.4)
-        elapsed = 2.3
-        step = 0
-        while elapsed < {duration_sec:.2f} - 1.0:
-            t = targets[step % len(targets)]
-            self.play(Indicate(t, color=YELLOW_C, scale_factor=1.12), run_time=1.0)
-            elapsed += 1.0
-            step += 1
+        card = self.make_code_card("{focus}", [
+            "def run(repo_input):",
+            "    data = parse(repo_input)",
+            "    return build_graph(data)"
+        ]).move_to(LEFT * 2.4)
+        out_node = self.make_node("Verified Output", color=GREEN_C, font_size=22, icon_path="{icons[0]}").move_to(RIGHT * 3.1)
+        arr = Arrow(card.get_right(), out_node.get_left(), buff=0.18, color=YELLOW_C)
+        self.play(FadeIn(card, shift=RIGHT * 0.25), run_time=1.0)
+        self.play(GrowArrow(arr), FadeIn(out_node, shift=LEFT * 0.2), run_time=1.0)
+        elapsed = 2.0
+        while elapsed < {duration_sec:.2f} - 1.1:
+            dot = Dot(color=YELLOW_C, radius=0.09).move_to(arr.get_start())
+            self.play(MoveAlongPath(dot, arr), Circumscribe(out_node, color=GREEN_C), run_time=1.1)
+            self.remove(dot)
+            elapsed += 1.1
         self.wait(max(0.4, {duration_sec:.2f} - elapsed))
 '''
     else:
-        # Beat 3+: Convergence into final output / takeaway
+        # Beat 3+: Layered architecture stack
         return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
-        inputs = VGroup(*[
-            self.make_node(lbl, color=col, font_size=19)
-            for lbl, col in zip({nodes[:3]!r}, [BLUE_C, TEAL_C, PURPLE_C])
-        ]).arrange(DOWN, buff=0.4).move_to(LEFT * 2.8)
-        out = self.make_node("Key Result", color=GREEN_C, font_size=24).move_to(RIGHT * 2.6)
-        arrows = VGroup(*[Arrow(inp.get_right(), out.get_left(), buff=0.14, color=YELLOW_C) for inp in inputs])
-        self.play(LaggedStart(*[FadeIn(i, shift=RIGHT * 0.2) for i in inputs], lag_ratio=0.15), run_time=1.1)
-        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.15), FadeIn(out, scale=0.9), run_time=1.2)
-        self.play(Circumscribe(out, color=GREEN_C), run_time=1.0)
-        self.wait(max(0.4, {duration_sec:.2f} - 3.3))
+        layers = Group(*[
+            self.make_node(lbl, color=col, font_size=21, icon_path=ip)
+            for lbl, col, ip in zip({nodes[:3]!r}, [BLUE_C, TEAL_C, GREEN_C], {icons[:3]!r})
+        ]).arrange(DOWN, buff=0.55).move_to(ORIGIN)
+        arrows = VGroup(*[Arrow(layers[i].get_bottom(), layers[i+1].get_top(), buff=0.1, color=YELLOW_C) for i in range(len(layers)-1)])
+        self.play(LaggedStart(*[FadeIn(l, shift=DOWN * 0.2) for l in layers], lag_ratio=0.2), run_time=1.2)
+        self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2), run_time=0.9)
+        self.play(Circumscribe(layers[-1], color=GREEN_C), run_time=1.0)
+        self.wait(max(0.4, {duration_sec:.2f} - 3.1))
 '''
 
 

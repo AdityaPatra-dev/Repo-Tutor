@@ -1,5 +1,7 @@
 import React from "react";
-import { AbsoluteFill, Composition, Sequence } from "remotion";
+import { AbsoluteFill, Composition } from "remotion";
+import { linearTiming, TransitionSeries } from "@remotion/transitions";
+import { slide } from "@remotion/transitions/slide";
 import { CodeWalkthrough } from "./components/CodeWalkthrough";
 import { FolderTree } from "./components/FolderTree";
 import { ContributeTerminal } from "./components/ContributeTerminal";
@@ -15,6 +17,7 @@ export interface SceneProps {
   code?: string;
   language?: string;
   filePath?: string;
+  iconUri?: string;
   highlightLines?: number[];
   beats?: CodeBeat[];
   title?: string;
@@ -27,7 +30,7 @@ export interface SceneProps {
 
 export const RepoTutorScene: React.FC<SceneProps> = (props) => {
   const fps = 30;
-  const totalFrames = Math.max(30, Math.round((props.durationSec || 10) * fps));
+  const totalFrames = Math.max(45, Math.round((props.durationSec || 10) * fps));
 
   if (props.sceneKind === "contribute") {
     return (
@@ -41,26 +44,36 @@ export const RepoTutorScene: React.FC<SceneProps> = (props) => {
     );
   }
 
-  const introFrames = Math.min(45, Math.floor(totalFrames * 0.2));
+  const transitionFrames = 15;
+  const introFrames = Math.min(45, Math.floor(totalFrames * 0.16));
+  const codeFrames = Math.max(30, totalFrames - introFrames + transitionFrames);
+
   return (
     <AbsoluteFill style={{ backgroundColor: "#0d1117", color: "#e6edf3" }}>
-      <Sequence from={0} durationInFrames={introFrames}>
-        <FolderTree
-          title={props.title || "Code Walkthrough"}
-          filePath={props.filePath || "src/main.py"}
+      <TransitionSeries>
+        <TransitionSeries.Sequence durationInFrames={introFrames}>
+          <FolderTree
+            title={props.title || "Code Walkthrough"}
+            filePath={props.filePath || "src/main.py"}
+          />
+        </TransitionSeries.Sequence>
+        <TransitionSeries.Transition
+          presentation={slide({ direction: "from-right" })}
+          timing={linearTiming({ durationInFrames: transitionFrames })}
         />
-      </Sequence>
-      <Sequence from={introFrames} durationInFrames={Math.max(15, totalFrames - introFrames)}>
-        <CodeWalkthrough
-          code={props.code || ""}
-          language={props.language || "python"}
-          filePath={props.filePath || "src/main.py"}
-          highlightLines={props.highlightLines || []}
-          beats={props.beats || []}
-          sceneId={props.sceneId || "scene"}
-          title={props.title || ""}
-        />
-      </Sequence>
+        <TransitionSeries.Sequence durationInFrames={codeFrames}>
+          <CodeWalkthrough
+            code={props.code || ""}
+            language={props.language || "python"}
+            filePath={props.filePath || "src/main.py"}
+            iconUri={props.iconUri}
+            highlightLines={props.highlightLines || []}
+            beats={props.beats || []}
+            sceneId={props.sceneId || "scene"}
+            title={props.title || ""}
+          />
+        </TransitionSeries.Sequence>
+      </TransitionSeries>
     </AbsoluteFill>
   );
 };
@@ -86,7 +99,7 @@ export const RemotionRoot: React.FC = () => {
       calculateMetadata={({ props }) => {
         const sec = Number(props.durationSec || 10);
         return {
-          durationInFrames: Math.max(30, Math.round(sec * 30)),
+          durationInFrames: Math.max(45, Math.round(sec * 30)),
         };
       }}
     />

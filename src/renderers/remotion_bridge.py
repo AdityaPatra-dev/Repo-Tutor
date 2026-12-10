@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from src.assets.library import resolve_icon_data_uri
 from src.config import EvidenceRef, SceneSpec
 
 
@@ -68,6 +69,7 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
         "code": code or scene.narration_script,
         "language": language,
         "filePath": file_path or "README.md",
+        "iconUri": resolve_icon_data_uri(language or file_path, default="code"),
         "highlightLines": highlight_lines,
         "beats": beats_payload,
         "title": scene.title,

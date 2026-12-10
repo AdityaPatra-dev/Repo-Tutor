@@ -57,7 +57,53 @@ def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subti
     run_ffmpeg(cmd, f"Muxed {video_path.name} + {audio_path.name}")
 
 def concat_videos(input_paths: List[Path], output_path: Path) -> None:
-    """Concatenate multiple video files using ffmpeg concat."""
+    """Concatenate videos with smooth 0.35s FFmpeg xfade/acrossfade transitions."""
+    if len(input_paths) == 1:
+        import shutil
+        shutil.copy2(input_paths[0], output_path)
+        print(f"✓ Copied single clip to {output_path.name}")
+        return
+
+    try:
+        durations = [_probe_duration_ms(p) / 1000.0 for p in input_paths]
+        fade = 0.35
+        if all(d > fade * 2 for d in durations):
+            cmd = ["ffmpeg", "-y"]
+            for p in input_paths:
+                cmd.extend(["-i", str(p.resolve())])
+
+            filters = []
+            v_prev = "0:v"
+            a_prev = "0:a"
+            cum_dur = durations[0]
+            for idx in range(1, len(input_paths)):
+                offset = max(0.1, cum_dur - fade)
+                v_out = f"v{idx}"
+                a_out = f"a{idx}"
+                filters.append(
+                    f"[{v_prev}][{idx}:v]xfade=transition=smoothleft:duration={fade}:offset={offset:.3f}[{v_out}]"
+                )
+                filters.append(
+                    f"[{a_prev}][{idx}:a]acrossfade=d={fade}[{a_out}]"
+                )
+                v_prev = v_out
+                a_prev = a_out
+                cum_dur = offset + durations[idx]
+
+            cmd.extend([
+                "-filter_complex", ";".join(filters),
+                "-map", f"[{v_prev}]",
+                "-map", f"[{a_prev}]",
+                *_pick_h264_encoder(),
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
+                str(output_path),
+            ])
+            run_ffmpeg(cmd, f"Crossfaded {len(input_paths)} videos")
+            return
+    except Exception as exc:
+        print(f"⚠ xfade fallback to concat demuxer: {exc}")
+
     with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as list_file:
         for p in input_paths:
             list_file.write(f"file '{p.resolve()}'\n")
