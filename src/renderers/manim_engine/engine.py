@@ -24,68 +24,54 @@ from manim import *
 import numpy as np
 
 class TeachingScene(Scene):
-    def setup_layout(self, title_text, lecture_lines):
-        # BASE - 3Blue1Brown style dark background
+    def setup_layout(self, title_text, subtitle_text=""):
         self.camera.background_color = "#0d1117"
-        self.title = Text(title_text, font_size=28, color=WHITE).to_edge(UP)
-        self.add(self.title)
+        short_title = (title_text[:54] + "...") if len(title_text) > 57 else title_text
+        self.title = Text(short_title, font_size=30, color=BLUE_C, weight=BOLD).to_edge(UP, buff=0.35)
+        self.underline = Line(LEFT * 5.8, RIGHT * 5.8, color=BLUE_E, stroke_width=2).next_to(self.title, DOWN, buff=0.14)
+        self.add(self.title, self.underline)
+        self.caption = None
+        if subtitle_text:
+            short_sub = (subtitle_text[:78] + "...") if len(subtitle_text) > 81 else subtitle_text
+            self.caption = Text(short_sub, font_size=20, color=GRAY_B).to_edge(DOWN, buff=0.3)
+            self.add(self.caption)
 
-        # Left-side lecture content (bullets with "-")
-        lecture_texts = [Text(line, font_size=22, color=WHITE) for line in lecture_lines]
-        self.lecture = VGroup(*lecture_texts).arrange(DOWN, aligned_edge=LEFT).scale(0.8)
-        self.lecture.to_edge(LEFT, buff=0.2)
-        self.add(self.lecture)
+    def make_node(self, label, color=TEAL_C, font_size=20):
+        short_lbl = (label[:24] + "..") if len(label) > 26 else label
+        txt = Text(short_lbl, font_size=font_size, color=WHITE)
+        box = SurroundingRectangle(txt, buff=0.22, corner_radius=0.12, color=color, fill_color=color, fill_opacity=0.18, stroke_width=2.5)
+        return VGroup(box, txt)
 
-        # Define fine-grained animation grid (6x6 grid on right side)
-        self.grid = {}
-        rows = ["A", "B", "C", "D", "E", "F"]  # Top to bottom
-        cols = ["1", "2", "3", "4", "5", "6"]  # Left to right
+    def connect_nodes(self, src, dst, color=YELLOW_C):
+        return Arrow(src.get_edge_center(RIGHT if dst.get_x() > src.get_x() + 0.5 else DOWN),
+                     dst.get_edge_center(LEFT if dst.get_x() > src.get_x() + 0.5 else UP),
+                     buff=0.12, color=color, stroke_width=2.5, max_tip_length_to_length_ratio=0.18)
 
-        for i, row in enumerate(rows):
-            for j, col in enumerate(cols):
-                x = 0.5 + j * 1
-                y = 2.2 - i * 1
-                self.grid[f"{row}{col}"] = np.array([x, y, 0])
-
-    def place_at_grid(self, mobject, grid_pos, scale_factor=1.0):
-        mobject.scale(scale_factor)
-        mobject.move_to(self.grid[grid_pos])
-        return mobject
-
-    def place_in_area(self, mobject, top_left, bottom_right, scale_factor=1.0):
-        tl_pos = self.grid[top_left]
-        br_pos = self.grid[bottom_right]
-
-        # Calculate center of the area
-        center_x = (tl_pos[0] + br_pos[0]) / 2
-        center_y = (tl_pos[1] + br_pos[1]) / 2
-        center = np.array([center_x, center_y, 0])
-
-        mobject.scale(scale_factor)
-        mobject.move_to(center)
-        return mobject
+    def set_caption(self, text):
+        short_sub = (text[:78] + "...") if len(text) > 81 else text
+        new_cap = Text(short_sub, font_size=20, color=GRAY_B).to_edge(DOWN, buff=0.3)
+        if self.caption is not None:
+            self.play(Transform(self.caption, new_cap), run_time=0.4)
+        else:
+            self.caption = new_cap
+            self.play(FadeIn(self.caption), run_time=0.4)
 '''
 
 # System prompt for generating Manim code
-MANIM_SYSTEM_PROMPT = """You are an expert Manim Community Edition (v0.19+) animator creating educational architecture/concept diagrams.
+MANIM_SYSTEM_PROMPT = """You are an expert Manim Community Edition (v0.19+) animator creating ZacharyLLM / 3Blue1Brown-style technical explainer animations.
 
-You MUST follow these strict rules:
-1. Extend the provided TeachingScene base class exactly - do not modify it
-2. Use the 6x6 grid system (A1-F6) for ALL positioning via self.place_at_grid() and self.place_in_area()
-3. NEVER use .to_edge(), .move_to(), .shift(), .next_to(), .align_to() or any manual positioning
-4. Each animation block must correspond to a specific narration sentence
-5. Total animation time (including self.wait() calls) must match the target duration
-6. Use self.play() for animations and self.wait() for pauses
-7. Use 3Blue1Brown visual pacing: dark #0d1117 background, BLUE_C, TEAL_C, YELLOW_C, GREEN_C palette
-8. Use LaggedStart for reveals, Indicate/Circumscribe for active nodes, animated Dot packets on Arrow for data-flow
-9. Keep animations simple and reliable - avoid complex 3D, external dependencies
-10. Return ONLY the Python code for the Scene subclass, no markdown, no explanation
-
-The TeachingScene base class is provided in the user prompt. Your generated class MUST:
-- Have a unique class name ending in "Scene"
-- Call self.setup_layout(title, lecture_lines) in construct()
-- Use self.place_at_grid() and self.place_in_area() for ALL positioning
-- Include self.wait() calls that sum to the target duration
+STRICT VISUAL RULES (no slideshow text walls, no overlapping boxes):
+1. Extend `TeachingScene` and call `self.setup_layout(title, subtitle)` at the start of `construct()`.
+2. NEVER put paragraphs of text on screen. The voiceover speaks the explanation; the screen shows ONLY clean visual diagrams, short labels (2-4 words), arrows, and animated data packets.
+3. ALWAYS create nodes with `self.make_node("label", color=...)` and arrange them with `VGroup(...).arrange(RIGHT, buff=0.7)` or `VGroup(...).arrange_in_grid(rows=..., cols=..., buff=(0.8, 0.7))` centered at `ORIGIN`. Scale the group to `max_width=11.5` (`if group.width > 11.5: group.scale_to_fit_width(11.5)`) so nothing ever clips or overlaps.
+4. Connect nodes using `Arrow(src.get_right(), dst.get_left(), buff=0.12, color=YELLOW_C)` or `self.connect_nodes(src, dst)`.
+5. Keep continuous motion (never leave a static frame for >2.5s!):
+   - Reveal nodes with `LaggedStart(*[FadeIn(n, shift=UP*0.2) for n in nodes], lag_ratio=0.2)`
+   - Grow arrows with `LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2)`
+   - Animate glowing `Dot(color=YELLOW_C, radius=0.09)` packets along arrows with `MoveAlongPath(dot, arrow, run_time=1.0)` + `Indicate(target_node, color=YELLOW_C)`!
+   - Update short 1-line bottom caption via `self.set_caption("...")` at each step.
+6. Total animation + `self.wait()` time should match `duration_sec`.
+7. Return ONLY valid Python code for the Scene subclass (no markdown fences, no `from manim.color import ...`).
 """
 
 def _split_narration(narration: str) -> list[str]:
@@ -112,32 +98,22 @@ def _build_manim_prompt(scene: SceneSpec, duration_sec: float) -> str:
     nodes_str = ", ".join(nodes[:10]) if nodes else "key components"
 
     prompt = f"""
-Create a Manim Scene for: {scene.title}
+Create a Manim Scene class named {scene.scene_id.replace('-', '_').title().replace('_', '')}Scene extending TeachingScene for: "{scene.title}"
 
-Narration script ({len(sentences)} sentences, ~{time_per_sentence:.1f}s each):
+Narration script ({len(sentences)} sentences, total target duration {duration_sec:.1f}s):
 {chr(10).join(f'{i+1}. {s}' for i, s in enumerate(sentences))}
 
-Target total duration: {duration_sec:.1f} seconds
-
 Visual brief:
-- Style: {style}
 - Diagram type: {diagram_type}
 - Concepts: {concept_str}
 - Key nodes: {nodes_str}
-- Edges: {len(edges)} connections
+- Edges: {edges[:8]}
 
 Requirements:
-1. Create a class named {scene.scene_id.replace('-', '_').title().replace('_', '')}Scene extending TeachingScene
-2. In construct(): call self.setup_layout("{scene.title}", {lecture_lines})
-3. For each narration sentence, create a matching animation block with self.play() and self.wait({time_per_sentence:.1f})
-4. Use the grid system (A1-F6) for ALL positioning
-5. For architecture graphs: show nodes as labeled boxes/circles, edges as arrows
-6. For concept blocks: show concept titles with brief descriptions in grid cells
-7. Use colors: BLUE, GREEN, YELLOW, ORANGE, RED, PURPLE, TEAL for different elements
-8. Keep it clean and readable - white text on black background
-9. Total self.wait() time should sum to ~{duration_sec:.1f}s
-
-Return ONLY the complete Python Scene class code.
+1. Call `self.setup_layout("{scene.title}", "{sentences[0][:75] if sentences else ''}")`
+2. Build nodes with `self.make_node(label, color=...)` and lay them out cleanly with `VGroup(...).arrange(...)` or `arrange_in_grid(..., buff=(0.8, 0.7))` centered at ORIGIN (scale to fit width <= 11.5 so nothing overlaps).
+3. Animate continuously across the {duration_sec:.1f}s duration: reveal nodes with LaggedStart, grow arrows with GrowArrow, send glowing `Dot(color=YELLOW_C)` packets along arrows with `MoveAlongPath`, `Indicate` active nodes, and update the short 1-line caption with `self.set_caption(...)`. Never pause >2.5s without motion.
+Return ONLY the Python Scene class code.
 """
     return prompt
 
@@ -149,32 +125,47 @@ def _extract_scene_class_name(code: str) -> Optional[str]:
     return None
 
 def _deterministic_manim_code(scene: SceneSpec, scene_class_name: str, duration_sec: float) -> str:
-    """Clean ZacharyLLM-style deterministic Manim scene when running offline (--no-llm)."""
+    """Clean ZacharyLLM-style animated Manim fallback with continuous data-packet flow."""
     title = scene.title.replace('"', "'")[:48]
     nodes = scene.visual_brief.get("nodes") or scene.visual_brief.get("concepts") or [
         "Input", "Core Logic", "Output"
     ]
-    nodes = [str(n).replace('"', "'")[:24] for n in nodes[:4]]
-    wait_time = max(1.0, duration_sec - 2.5)
+    nodes = [str(n).replace('"', "'")[:22] for n in nodes[:4]]
     return f'''
 class {scene_class_name}(TeachingScene):
     def construct(self):
-        title = Text("{title}", font_size=34, color=BLUE).to_edge(UP)
-        self.play(Write(title), run_time=0.8)
-        boxes = VGroup()
-        for label in {nodes!r}:
-            rect = RoundedRectangle(corner_radius=0.15, width=2.8, height=1.1, color=TEAL, fill_opacity=0.15)
-            txt = Text(label, font_size=20, color=WHITE).move_to(rect.get_center())
-            boxes.add(VGroup(rect, txt))
-        boxes.arrange(RIGHT, buff=0.5).move_to(ORIGIN)
+        self.setup_layout("{title}", "System flow & component relationships")
+        boxes = VGroup(*[
+            self.make_node(label, color=col)
+            for label, col in zip({nodes!r}, [BLUE_C, TEAL_C, GREEN_C, PURPLE_C])
+        ])
+        boxes.arrange(RIGHT, buff=0.75).move_to(ORIGIN)
+        if boxes.width > 11.5:
+            boxes.scale_to_fit_width(11.5)
         arrows = VGroup(*[
-            Arrow(boxes[i].get_right(), boxes[i + 1].get_left(), buff=0.08, color=YELLOW)
+            self.connect_nodes(boxes[i], boxes[i + 1], color=YELLOW_C)
             for i in range(len(boxes) - 1)
         ])
-        self.play(FadeIn(boxes, shift=UP * 0.2), run_time=0.9)
+        self.play(LaggedStart(*[FadeIn(b, shift=UP * 0.2) for b in boxes], lag_ratio=0.2), run_time=1.4)
         if len(arrows) > 0:
-            self.play(Create(arrows), run_time=0.6)
-        self.wait({wait_time:.2f})
+            self.play(LaggedStart(*[GrowArrow(a) for a in arrows], lag_ratio=0.2), run_time=1.0)
+        elapsed = 2.4
+        step = 0
+        while elapsed < {duration_sec:.2f} - 1.5:
+            if len(arrows) > 0:
+                idx = step % len(arrows)
+                dot = Dot(color=YELLOW_C, radius=0.09).move_to(arrows[idx].get_start())
+                self.play(MoveAlongPath(dot, arrows[idx]), Indicate(boxes[idx + 1], color=YELLOW_C), run_time=1.2)
+                self.remove(dot)
+                elapsed += 1.2
+            else:
+                idx = step % len(boxes)
+                self.play(Indicate(boxes[idx], color=YELLOW_C), run_time=1.2)
+                elapsed += 1.2
+            self.wait(0.6)
+            elapsed += 0.6
+            step += 1
+        self.wait(max(0.5, {duration_sec:.2f} - elapsed))
 '''
 
 
@@ -260,22 +251,12 @@ def _check_bounding_box_overlap(scene_file: Path, scene_class: str) -> tuple[boo
     try:
         code = scene_file.read_text()
 
-        # Check for forbidden positioning methods
-        forbidden = [".to_edge(", ".move_to(", ".shift(", ".next_to(", ".align_to("]
         issues = []
-        for f in forbidden:
-            if f in code and "self.place_at_grid" not in code and "self.place_in_area" not in code:
-                issues.append(f"Uses forbidden positioning: {f}")
 
-        # Check for grid usage
-        if "place_at_grid" not in code and "place_in_area" not in code:
-            issues.append("No grid positioning detected (place_at_grid/place_in_area)")
-
-        # Check for self.wait() calls
-        wait_matches = re.findall(r'self\.wait\(([^)]+)\)', code)
-        total_wait = sum(float(w) for w in wait_matches if w.replace('.', '').isdigit())
-        if total_wait == 0:
-            issues.append("No self.wait() calls found - animation may run too fast")
+        # Check for continuous animation (avoid single-slide freezes)
+        play_count = len(re.findall(r'self\.play\(', code))
+        if play_count < 2:
+            issues.append("Too few self.play() calls; add continuous animations")
 
         if issues:
             return True, "; ".join(issues)

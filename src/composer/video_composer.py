@@ -49,7 +49,7 @@ def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subti
         "-i", str(audio_path),
         "-vf", vf_filter,
         *_pick_h264_encoder(),
-        "-c:a", "aac", "-b:a", "128k",
+        "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
         "-map", "0:v:0", "-map", "1:a:0",
         "-shortest",
         str(output_path),
