@@ -25,8 +25,8 @@ import numpy as np
 
 class TeachingScene(Scene):
     def setup_layout(self, title_text, lecture_lines):
-        # BASE
-        self.camera.background_color = "#000000"
+        # BASE - 3Blue1Brown style dark background
+        self.camera.background_color = "#0d1117"
         self.title = Text(title_text, font_size=28, color=WHITE).to_edge(UP)
         self.add(self.title)
 
@@ -76,9 +76,10 @@ You MUST follow these strict rules:
 4. Each animation block must correspond to a specific narration sentence
 5. Total animation time (including self.wait() calls) must match the target duration
 6. Use self.play() for animations and self.wait() for pauses
-7. Use light, distinguishable colors on black background
-8. Keep animations simple and reliable - avoid complex 3D, external dependencies
-9. Return ONLY the Python code for the Scene subclass, no markdown, no explanation
+7. Use 3Blue1Brown visual pacing: dark #0d1117 background, BLUE_C, TEAL_C, YELLOW_C, GREEN_C palette
+8. Use LaggedStart for reveals, Indicate/Circumscribe for active nodes, animated Dot packets on Arrow for data-flow
+9. Keep animations simple and reliable - avoid complex 3D, external dependencies
+10. Return ONLY the Python code for the Scene subclass, no markdown, no explanation
 
 The TeachingScene base class is provided in the user prompt. Your generated class MUST:
 - Have a unique class name ending in "Scene"
@@ -288,6 +289,7 @@ async def render_manim_scene(
     skip_vlm: bool = False,
     quality: str = "l",
     max_retries: int = 3,
+    use_llm: bool = True,
 ) -> Path:
     """
     Render a Manim scene from SceneSpec.
@@ -298,6 +300,7 @@ async def render_manim_scene(
         skip_vlm: If True, skip VLM check and use deterministic bounding box check
         quality: Manim quality flag (l=low/480p, m=medium/720p, h=high/1080p)
         max_retries: Maximum auto-fix attempts
+        use_llm: Whether to use LLM for code generation
 
     Returns:
         Path to the rendered MP4 video
@@ -319,8 +322,11 @@ async def render_manim_scene(
     for attempt in range(1, max_retries + 1):
         print(f"    Attempt {attempt}/{max_retries}...")
 
-        # Generate Manim code
-        code = await _generate_manim_code(scene, duration, error_feedback, scene_class_name)
+        # Generate Manim code (skip if use_llm is False)
+        if use_llm:
+            code = await _generate_manim_code(scene, duration, error_feedback, scene_class_name)
+        else:
+            code = _deterministic_manim_code(scene, scene_class_name, duration)
 
         # Write scene file with base class
         full_code = f"{TEACHING_SCENE_BASE}\n\n{code}"
@@ -337,7 +343,7 @@ async def render_manim_scene(
             # Run layout check
             has_issues, feedback = _check_bounding_box_overlap(scene_file, scene_class_name)
 
-            if not skip_vlm and get_config().vlm_model:
+            if not skip_vlm and get_config().vlm_model and use_llm:
                 # TODO: VLM check - would need to extract a frame and send to VLM
                 # For now, fall through to deterministic check
                 pass
@@ -358,7 +364,17 @@ async def render_manim_scene(
             print(f"    ✗ Render failed: {stderr[:500]}")
             error_feedback = f"Manim error:\n{stderr}"
             if attempt == max_retries:
-                raise RuntimeError(f"Failed to render {scene.scene_id} after {max_retries} attempts: {stderr}")
+                print(f"    ⚠ Falling back to deterministic Manim template for {scene.scene_id}")
+                fallback_code = _deterministic_manim_code(scene, scene_class_name, duration)
+                scene_file.write_text(f"{TEACHING_SCENE_BASE}\n\n{fallback_code}")
+                ok2, err2, vp2 = _run_manim(scene_file, scene_class_name, quality, video_dir)
+                if ok2 and vp2:
+                    import shutil
+                    shutil.copy2(vp2, output_video)
+                    scene.video_path = str(output_video.relative_to(out_dir))
+                    print(f"    ✓ Rendered fallback: {output_video}")
+                    return output_video
+                raise RuntimeError(f"Failed to render {scene.scene_id} after {max_retries} attempts: {err2 or stderr}")
 
     raise RuntimeError(f"Unexpected exit from render loop for {scene.scene_id}")
 

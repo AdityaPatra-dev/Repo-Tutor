@@ -112,6 +112,7 @@ def _build_contribute_chapter(kb: RepoKnowledgeBase, order: int) -> ChapterPlan:
                 narration_script=narration,
                 evidence=ev,
                 visual_brief={
+                    "style": "remotion_code",
                     "mode": "terminal_and_code",
                     "setup_commands": kb.setup_commands,
                     "test_commands": kb.test_commands,
@@ -198,6 +199,7 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
                         )
                     ],
                     visual_brief={
+                        "style": "remotion_code",
                         "mode": "code_editor",
                         "file_path": fpath,
                         "highlight_lines": [sym.start_line, min(sym.end_line, sym.start_line + 12)],
@@ -210,7 +212,7 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
                 order=idx,
                 title=f"Core Module: {fpath}",
                 summary=f"Detailed code walkthrough of {fpath} and its key symbols.",
-                scenes=scenes,
+                scenes=scenes or [],
             )
         )
 
@@ -226,6 +228,186 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
     )
 
 
+async def _plan_chapters_with_llm(kb: RepoKnowledgeBase, repo_dir: Path, max_chapters: int) -> CoursePlan:
+    """Use the configured FreeLLM API to group top symbols into conceptual chapters with rich visual briefs."""
+    from src.llm.client import simple_prompt
+
+    # Create context for LLM about the repository structure
+    context = {
+        "project_name": kb.project_name,
+        "tech_stack": kb.tech_stack,
+        "top_symbols": [
+            {
+                "name": s.name,
+                "kind": s.kind,
+                "file_path": s.file_path,
+                "start_line": s.start_line,
+                "end_line": s.end_line,
+                "pagerank_score": s.pagerank_score,
+                "calls": s.calls[:4],
+            }
+            for s in kb.top_symbols
+        ],
+        "graph_edges": kb.graph_edges[:20],  # Limit to top edges for context
+        "entry_points": kb.entry_points[:5],
+        "setup_commands": kb.setup_commands[:2],
+        "test_commands": kb.test_commands[:2],
+    }
+
+    # Construct the LLM prompt for chapter planning
+    prompt = f"""
+You are an expert curriculum designer creating structured educational chapters for a codebase walkthrough.
+
+Repository Context:
+- Project: {context["project_name"]}
+- Tech Stack: {', '.join(context["tech_stack"])}
+- Top Symbols ({len(context["top_symbols"])}): {[s["name"] for s in context["top_symbols"]]}
+- Key Dependencies: {len(context["graph_edges"])} connections between symbols
+- Entry Points: {[ep if isinstance(ep, str) else ep.path for ep in context["entry_points"]]}
+- Setup Commands: {context["setup_commands"]}
+- Test Commands: {context["test_commands"]}
+
+Your Task:
+Organize these repository elements into {max_chapters} conceptual chapters that flow from big-picture understanding to practical contribution. Each chapter should contain 1-3 scenes with rich visual briefs.
+
+Chapter Order (required):
+1. Big Picture & Architecture (overview chapter)
+2. Core Abstractions (key concepts and design patterns)
+3. Data Flow & Interactions (how components communicate)
+4. How to Contribute (practical onboarding)
+
+For each chapter, create:
+- A meaningful title and summary
+- 1-3 scenes with SceneSpec objects containing:
+  * scene_id: format "chXX_sY_scene_name" where chXX is chapter number (padded), sY is scene number
+  * title: Descriptive title for the scene
+  * learning_objective: Clear learning goal
+  * renderer: "manim", "remotion_code", or "terminal_and_code"
+  * scene_kind: "architecture", "code_walkthrough", "prerequisite_primer", or "contribute"
+  * narration_script: Engaging script that explains what's being shown (3-4 sentences)
+  * evidence: List of EvidenceRef objects (file_path, start_line, end_line, symbol_name)
+  * visual_brief: Dictionary with these fields:
+    - style: "zacharyllm_manim" or "minimal"
+    - diagram_type: "architecture_graph", "concept_blocks", "code_flow", or "code_editor"
+    - nodes: List of node names for graphs (if diagram_type contains "graph" or "blocks")
+    - edges: List of edge names connecting nodes (if diagram_type contains "graph")
+    - concepts: List of concepts being taught (for concept_blocks)
+    - highlight_lines: List of line numbers to emphasize (for code_editor)
+    - mode: "code_editor", "terminal_and_code", or None (for manim)
+    - file_path: Path to source file (for code_editor)
+    - setup_commands: List of setup commands (for terminal_and_code)
+    - test_commands: List of test commands (for terminal_and_code)
+    - entry_points: List of entry point files (for contribute)
+
+Focus on educational value and clear progression. Each scene should be a complete learning unit that builds on the previous one.
+
+Return ONLY a JSON array of Chapter objects with this exact structure:
+[
+  {{
+    "chapter_id": "ch01_overview",
+    "order": 1,
+    "title": "Chapter Title",
+    "summary": "Brief chapter summary",
+    "scenes": [
+      {{
+        "scene_id": "ch01_s01_overview",
+        "chapter_id": "ch01_overview",
+        "title": "Scene Title",
+        "learning_objective": "What students will learn",
+        "renderer": "manim",
+        "scene_kind": "architecture",
+        "narration_script": "Engaging script explaining what's shown",
+        "evidence": [{{"file_path": "path/to/file.py", "start_line": 1, "end_line": 50, "symbol_name": "symbol_name"}}],
+        "visual_brief": {{"style": "zacharyllm_manim", "diagram_type": "architecture_graph", "nodes": [...], "edges": [...]}}
+      }}
+    ]
+  }}
+]
+
+Use meaningful, descriptive names for all fields. No additional commentary or explanation outside the JSON.
+"""
+
+    try:
+        # Use simple_prompt to get the chapter plan
+        response = await simple_prompt(
+            prompt,
+            system="You are an expert curriculum designer creating educational chapters. Return valid JSON only.",
+            temperature=0.3,
+        )
+
+        # Parse the JSON response
+        try:
+            chapters_data = json.loads(response)
+        except json.JSONDecodeError:
+            # Try to extract JSON from markdown code blocks if present
+            if "```json" in response:
+                json_text = response.split("```json")[1].split("```")[0].strip()
+                chapters_data = json.loads(json_text)
+            elif "```" in response:
+                json_text = response.split("```")[1].split("```")[0].strip()
+                chapters_data = json.loads(json_text)
+            else:
+                raise ValueError("Response is not valid JSON")
+
+        # Convert JSON to ChapterPlan objects
+        chapters: list[ChapterPlan] = []
+        for ch_data in chapters_data:
+            scenes: list[SceneSpec] = []
+            for scene_data in ch_data["scenes"]:
+                # Convert evidence refs to EvidenceRef objects
+                evidence: list[EvidenceRef] = []
+                for ev_data in scene_data.get("evidence", []):
+                    evidence.append(EvidenceRef(
+                        file_path=ev_data["file_path"],
+                        start_line=ev_data["start_line"],
+                        end_line=ev_data["end_line"],
+                        symbol_name=ev_data.get("symbol_name"),
+                        verified_static=True
+                    ))
+
+                vb = dict(scene_data.get("visual_brief") or {})
+                vb.setdefault(
+                    "style",
+                    "zacharyllm_manim" if scene_data["renderer"] == "manim" else "remotion_code",
+                )
+
+                scenes.append(SceneSpec(
+                    scene_id=scene_data["scene_id"],
+                    chapter_id=scene_data["chapter_id"],
+                    title=scene_data["title"],
+                    learning_objective=scene_data["learning_objective"],
+                    renderer=scene_data["renderer"],
+                    scene_kind=scene_data["scene_kind"],
+                    narration_script=scene_data["narration_script"],
+                    evidence=evidence,
+                    visual_brief=vb,
+                ))
+
+            chapters.append(ChapterPlan(
+                chapter_id=ch_data.get("chapter_id", f"ch{idx:02d}_unknown"),
+                order=ch_data.get("order", idx),
+                title=ch_data.get("title", f"Chapter {idx}"),
+                summary=ch_data.get("summary", "No summary provided"),
+                scenes=scenes or [],
+            ))
+
+        # Create CoursePlan and inject prerequisites
+        course_plan = CoursePlan(
+            repo_url=kb.repo_url,
+            commit_sha=kb.commit_sha,
+            project_name=kb.project_name,
+            title=f"{kb.project_name}: Guided Codebase Walkthrough",
+            chapters=chapters,
+        )
+
+        course_plan.chapters = _inject_prerequisites(course_plan.chapters, kb)
+        course_plan.chapters.append(_build_contribute_chapter(kb, order=len(course_plan.chapters) + 1))
+
+        return course_plan
+
+    except Exception as e:
+        # Fallback to deterministic plan on any error
+        return _build_deterministic_plan(kb, repo_dir, max_chapters)
 async def _enrich_with_llm(plan: CoursePlan, kb: RepoKnowledgeBase, repo_dir: Path) -> CoursePlan:
     """Use the configured FreeLLM API to enrich narration scripts with deeper intuition."""
     from src.llm.client import simple_prompt
@@ -261,6 +443,16 @@ async def _enrich_with_llm(plan: CoursePlan, kb: RepoKnowledgeBase, repo_dir: Pa
     return plan
 
 
+def _run_coro(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        return ex.submit(asyncio.run, coro).result()
+
+
 def build_course_plan(
     kb: RepoKnowledgeBase,
     repo_dir: Path,
@@ -269,11 +461,13 @@ def build_course_plan(
     use_llm: bool = True,
 ) -> CoursePlan:
     """Generate and save `output/<project_name>/course_plan.json`."""
-    plan = _build_deterministic_plan(kb, repo_dir, max_chapters=max_chapters)
-
     has_key = bool(os.getenv("LLM_API_KEY") or os.getenv("LLM_BASE_URL"))
+
     if use_llm and has_key:
-        plan = asyncio.run(_enrich_with_llm(plan, kb, repo_dir))
+        plan = _run_coro(_plan_chapters_with_llm(kb, repo_dir, max_chapters))
+        plan = _run_coro(_enrich_with_llm(plan, kb, repo_dir))
+    else:
+        plan = _build_deterministic_plan(kb, repo_dir, max_chapters=max_chapters)
 
     out_path = Path(output_dir) / kb.project_name / "course_plan.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
