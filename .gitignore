@@ -1,0 +1,10 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+third_party/
+output/
+.DS_Store
+node_modules/
