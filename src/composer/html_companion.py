@@ -64,7 +64,7 @@ def render_mermaid_to_svg(source: str) -> str:
         # Mermaid CLI not available – caller can fall back to source block
         return ""
 
-def build_chapter_section(chapter: ChapterPlan, out_dir: Path) -> str:
+def build_chapter_section(chapter: ChapterPlan, out_dir: Path, repo_dir: Path | None = None) -> str:
     """Return HTML for a single chapter section."""
     html = []
     html.append(f"<section id='chapter-{chapter.chapter_id}'>")
@@ -112,7 +112,10 @@ def build_chapter_section(chapter: ChapterPlan, out_dir: Path) -> str:
             end = ev.end_line
             # Load snippet (best‑effort – ignore errors)
             try:
-                full_path = out_dir.parent / ".." / file_path  # repo root relative
+                if repo_dir:
+                    full_path = repo_dir / file_path
+                else:
+                    full_path = out_dir.parent / ".." / file_path
                 content = Path(full_path).read_text().splitlines()
                 snippet = "\n".join(content[start - 1 : end])
             except Exception:
@@ -130,7 +133,9 @@ def build_chapter_section(chapter: ChapterPlan, out_dir: Path) -> str:
     html.append("</section>")
     return "\n".join(html)
 
-def generate_companion_site(plan: CoursePlan, out_dir: Path) -> Path:
+def generate_companion_site(plan: CoursePlan, out_dir: Path, repo_dir: Path | None = None) -> Path:
+    # Use repo_dir to resolve source file paths if available
+    repo_dir = repo_dir or (out_dir.parent / "repo" if (out_dir.parent / "repo").exists() else None)
     """Generate the offline companion HTML site.
     Returns the path to ``index.html``.
     """
@@ -145,7 +150,7 @@ def generate_companion_site(plan: CoursePlan, out_dir: Path) -> Path:
     nav_html = " ".join(nav_links)
 
     # Assemble body sections (limit to max 2 chapters if needed – caller handles)
-    sections_html = "\n".join(build_chapter_section(ch, out_dir) for ch in plan.chapters)
+    sections_html = "\n".join(build_chapter_section(ch, out_dir, repo_dir=repo_dir) for ch in plan.chapters)
 
     html = f"""
 <!doctype html>

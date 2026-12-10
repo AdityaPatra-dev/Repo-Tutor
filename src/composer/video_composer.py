@@ -35,11 +35,19 @@ def _pick_h264_encoder() -> list[str]:
 
 def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subtitle_path: Path = None) -> None:
     """Mux video and audio, normalizing to 1280x720@30fps + AAC so chapters concat cleanly."""
+    vf_filter = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p"
+    audio_dur = _probe_duration_ms(audio_path)
+    video_dur = _probe_duration_ms(video_path)
+    if video_dur < audio_dur:
+        diff = audio_dur - video_dur
+        # Insert tpad filter before encoding
+        vf_filter = f"tpad=stop_mode=clone:stop_duration={diff},{vf_filter}"
+
     cmd = [
         "ffmpeg", "-y",
         "-i", str(video_path),
         "-i", str(audio_path),
-        "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
+        "-vf", vf_filter,
         *_pick_h264_encoder(),
         "-c:a", "aac", "-b:a", "128k",
         "-map", "0:v:0", "-map", "1:a:0",

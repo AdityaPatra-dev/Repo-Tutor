@@ -80,7 +80,13 @@ async def _run_pipeline(
     # Phase 6: Compose Final Course Video & Offline HTML Companion
     console.print("[bold cyan]Phase 6:[/bold cyan] Composing final course.mp4 & HTML companion...")
     course_mp4 = compose_course_video(plan, project_out)
-    companion_index = generate_companion_site(plan, project_out)
+    # Pass repo_dir to companion site generation
+    repo_dir = (
+        project_out / "repo"
+        if repo_url_or_path.startswith(("http://", "https://", "git@"))
+        else Path(repo_url_or_path).resolve()
+    )
+    companion_index = generate_companion_site(plan, project_out, repo_dir)
 
     console.print(f"[bold green]Done![/bold green] Video: {course_mp4} | Companion: {companion_index}")
 
