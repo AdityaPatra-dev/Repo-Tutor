@@ -44,11 +44,11 @@ class TeachingScene(Scene):
         if icon_path:
             try:
                 ico = SVGMobject(icon_path).set_height(0.42)
-                content = Group(ico, txt).arrange(RIGHT, buff=0.18)
+                content = VGroup(ico, txt).arrange(RIGHT, buff=0.18)
             except Exception:
                 content = txt
         box = SurroundingRectangle(content, buff=0.22, corner_radius=0.12, color=color, fill_color=color, fill_opacity=0.16, stroke_width=2.5)
-        return Group(box, content)
+        return VGroup(box, content)
 
     def make_code_card(self, header, lines_list):
         hdr = Text(header[:32], font_size=18, color=BLUE_C, weight=BOLD)
@@ -126,7 +126,7 @@ Visual brief:
 
 Requirements:
 1. Call `self.setup_layout("{scene.title}", "{sentences[0][:75] if sentences else ''}")`
-2. Build nodes with `self.make_node(label, color=...)` or code cards with `self.make_code_card(header, lines_list)` and lay them out cleanly with `Group(...).arrange(...)` or `arrange_in_grid(..., buff=(0.8, 0.7))` centered at ORIGIN (scale to fit width <= 11.5 so nothing overlaps). Note: `make_node` returns a `Group`, so use `Group(...)` (not `VGroup(...)`) when grouping nodes.
+2. Build nodes with `self.make_node(label, color=...)` or code cards with `self.make_code_card(header, lines_list)` and lay them out cleanly with `VGroup(...).arrange(...)` or `arrange_in_grid(..., buff=(0.8, 0.7))` centered at ORIGIN (scale to fit width <= 11.5 so nothing overlaps). Note: `make_node` returns a `Group`, so use `VGroup(...)` (not `VGroup(...)`) when grouping nodes.
 3. Animate continuously across the {duration_sec:.1f}s duration: reveal nodes with LaggedStart, grow arrows with GrowArrow, send glowing `Dot(color=YELLOW_C)` packets along arrows with `MoveAlongPath`, `Indicate` active nodes, and update the short 1-line caption with `self.set_caption(...)`. Never pause >2.5s without motion.
 Return ONLY the Python Scene class code.
 """
@@ -165,7 +165,7 @@ class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
         hub = self.make_node("{nodes[0]}", color=BLUE_C, font_size=24, icon_path="{icons[0]}").move_to(UP * 1.0)
-        children = Group(*[
+        children = VGroup(*[
             self.make_node(lbl, color=col, font_size=19, icon_path=ip)
             for lbl, col, ip in zip({nodes[:3]!r}, [TEAL_C, GREEN_C, PURPLE_C], {icons[:3]!r})
         ]).arrange(RIGHT, buff=0.65).move_to(DOWN * 0.9)
@@ -194,7 +194,7 @@ class {scene_class_name}(TeachingScene):
         self.setup_layout("{title}", "{cap}")
         track = Line(LEFT * 4.8, RIGHT * 4.8, color=GRAY_D, stroke_width=4).move_to(UP * 0.3)
         self.play(Create(track), run_time=0.7)
-        steps = Group(*[
+        steps = VGroup(*[
             self.make_node(lbl, color=col, font_size=18, icon_path=ip)
             for lbl, col, ip in zip({nodes[:4]!r}, [BLUE_C, TEAL_C, GREEN_C, ORANGE], {icons[:4]!r})
         ]).arrange(RIGHT, buff=0.55).move_to(DOWN * 0.8)
@@ -243,7 +243,7 @@ class {scene_class_name}(TeachingScene):
 class {scene_class_name}(TeachingScene):
     def construct(self):
         self.setup_layout("{title}", "{cap}")
-        layers = Group(*[
+        layers = VGroup(*[
             self.make_node(lbl, color=col, font_size=21, icon_path=ip)
             for lbl, col, ip in zip({nodes[:3]!r}, [BLUE_C, TEAL_C, GREEN_C], {icons[:3]!r})
         ]).arrange(DOWN, buff=0.55).move_to(ORIGIN)
@@ -255,8 +255,118 @@ class {scene_class_name}(TeachingScene):
 '''
 
 
+def _continuous_multi_beat_code(
+    scene: SceneSpec,
+    scene_class_name: str,
+    total_duration: float,
+) -> str:
+    """
+    Single-canvas continuous 3B1B-style Manim scene across all `scene.beats`.
+    Objects stay on the same canvas and morph via ReplacementTransform between beats
+    (zero hard cuts).
+    """
+    title = scene.title.replace('"', "'")[:46]
+    raw_nodes = scene.visual_brief.get("nodes") or scene.visual_brief.get("concepts") or [
+        "Input", "Core Logic", "Processor", "Output"
+    ]
+    nodes = [str(n).replace('"', "'")[:22] for n in raw_nodes[:4]]
+    while len(nodes) < 3:
+        nodes.append(f"Step {len(nodes)+1}")
+    icons = [str(resolve_icon_path(n, default="pipeline") or "") for n in nodes]
+
+    beats = scene.beats or []
+    if not beats:
+        beats_data = [(scene.narration_script[:74], total_duration)]
+    else:
+        beats_data = [(b.text.replace('"', "'")[:74], max(2.5, b.duration_sec)) for b in beats]
+
+    lines = [
+        f'class {scene_class_name}(TeachingScene):',
+        '    def construct(self):',
+        f'        self.setup_layout("{title}", "{beats_data[0][0]}")',
+        '        prev_stage = None',
+    ]
+
+    for idx, (cap, dur) in enumerate(beats_data):
+        mode = idx % 4
+        if mode == 0:
+            lines.extend([
+                f'        # Beat {idx}: Hub expansion',
+                f'        hub_{idx} = self.make_node("{nodes[0]}", color=BLUE_C, font_size=24, icon_path="{icons[0]}").move_to(UP * 1.0)',
+                f'        ch_{idx} = VGroup(*[self.make_node(l, color=c, font_size=19, icon_path=ip) for l, c, ip in zip({nodes[:3]!r}, [TEAL_C, GREEN_C, PURPLE_C], {icons[:3]!r})]).arrange(RIGHT, buff=0.65).move_to(DOWN * 0.9)',
+                f'        if ch_{idx}.width > 11.2: ch_{idx}.scale_to_fit_width(11.2)',
+                f'        arr_{idx} = VGroup(*[self.connect_nodes(hub_{idx}, c, color=YELLOW_C) for c in ch_{idx}])',
+                f'        stage_{idx} = VGroup(hub_{idx}, ch_{idx}, arr_{idx})',
+                f'        if prev_stage is not None:',
+                f'            self.play(FadeTransform(prev_stage, hub_{idx}), run_time=0.8)',
+                f'        else:',
+                f'            self.play(FadeIn(hub_{idx}, scale=0.85), run_time=0.8)',
+                f'        self.set_caption("{cap}")',
+                f'        self.play(LaggedStart(*[GrowArrow(a) for a in arr_{idx}], lag_ratio=0.15), LaggedStart(*[FadeIn(c, shift=UP*0.2) for c in ch_{idx}], lag_ratio=0.15), run_time=1.2)',
+                f'        d_{idx} = Dot(color=YELLOW_C, radius=0.09).move_to(arr_{idx}[0].get_start())',
+                f'        self.play(MoveAlongPath(d_{idx}, arr_{idx}[0]), Indicate(ch_{idx}[0], color=YELLOW_C), run_time=1.0)',
+                f'        self.remove(d_{idx})',
+                f'        self.wait({max(0.3, dur - 3.4):.2f})',
+                f'        prev_stage = stage_{idx}',
+            ])
+        elif mode == 1:
+            lines.extend([
+                f'        # Beat {idx}: Morph into animated timeline',
+                f'        track_{idx} = Line(LEFT * 4.8, RIGHT * 4.8, color=GRAY_D, stroke_width=4).move_to(UP * 0.35)',
+                f'        st_{idx} = VGroup(*[self.make_node(l, color=c, font_size=18, icon_path=ip) for l, c, ip in zip({nodes[:4]!r}, [BLUE_C, TEAL_C, GREEN_C, ORANGE], {icons[:4]!r})]).arrange(RIGHT, buff=0.55).move_to(DOWN * 0.8)',
+                f'        if st_{idx}.width > 11.4: st_{idx}.scale_to_fit_width(11.4)',
+                f'        dots_{idx} = VGroup(*[Dot(point=np.array([s.get_x(), 0.35, 0]), color=c, radius=0.14) for s, c in zip(st_{idx}, [BLUE_C, TEAL_C, GREEN_C, ORANGE])])',
+                f'        cur_{idx} = Dot(color=YELLOW_C, radius=0.18).move_to(dots_{idx}[0].get_center())',
+                f'        stage_{idx} = VGroup(track_{idx}, st_{idx}, dots_{idx}, cur_{idx})',
+                f'        self.set_caption("{cap}")',
+                f'        if prev_stage is not None:',
+                f'            self.play(FadeTransform(prev_stage, st_{idx}), Create(track_{idx}), FadeIn(dots_{idx}), FadeIn(cur_{idx}), run_time=1.1)',
+                f'        else:',
+                f'            self.play(Create(track_{idx}), FadeIn(st_{idx}), FadeIn(dots_{idx}), FadeIn(cur_{idx}), run_time=1.1)',
+                f'        self.play(cur_{idx}.animate.move_to(dots_{idx}[-1].get_center()), Indicate(st_{idx}[-1], color=YELLOW_C), run_time=1.4)',
+                f'        self.wait({max(0.3, dur - 2.9):.2f})',
+                f'        prev_stage = stage_{idx}',
+            ])
+        elif mode == 2:
+            focus = nodes[min(1, len(nodes)-1)]
+            lines.extend([
+                f'        # Beat {idx}: Morph into code-card + packet flow',
+                f'        card_{idx} = self.make_code_card("{focus}", ["def run(repo_input):", "    data = parse(repo_input)", "    return build_graph(data)"]).move_to(LEFT * 2.4)',
+                f'        out_{idx} = self.make_node("Verified Output", color=GREEN_C, font_size=22, icon_path="{icons[0]}").move_to(RIGHT * 3.1)',
+                f'        arr_{idx} = Arrow(card_{idx}.get_right(), out_{idx}.get_left(), buff=0.18, color=YELLOW_C)',
+                f'        stage_{idx} = VGroup(card_{idx}, out_{idx}, arr_{idx})',
+                f'        self.set_caption("{cap}")',
+                f'        if prev_stage is not None:',
+                f'            self.play(FadeTransform(prev_stage, card_{idx}), GrowArrow(arr_{idx}), FadeIn(out_{idx}, shift=LEFT*0.2), run_time=1.2)',
+                f'        else:',
+                f'            self.play(FadeIn(card_{idx}), GrowArrow(arr_{idx}), FadeIn(out_{idx}), run_time=1.2)',
+                f'        d_{idx} = Dot(color=YELLOW_C, radius=0.09).move_to(arr_{idx}.get_start())',
+                f'        self.play(MoveAlongPath(d_{idx}, arr_{idx}), Circumscribe(out_{idx}, color=GREEN_C), run_time=1.2)',
+                f'        self.remove(d_{idx})',
+                f'        self.wait({max(0.3, dur - 2.8):.2f})',
+                f'        prev_stage = stage_{idx}',
+            ])
+        else:
+            lines.extend([
+                f'        # Beat {idx}: Morph into layered architecture stack',
+                f'        lay_{idx} = VGroup(*[self.make_node(l, color=c, font_size=21, icon_path=ip) for l, c, ip in zip({nodes[:3]!r}, [BLUE_C, TEAL_C, GREEN_C], {icons[:3]!r})]).arrange(DOWN, buff=0.5).move_to(ORIGIN)',
+                f'        arr_{idx} = VGroup(*[Arrow(lay_{idx}[i].get_bottom(), lay_{idx}[i+1].get_top(), buff=0.1, color=YELLOW_C) for i in range(len(lay_{idx})-1)])',
+                f'        stage_{idx} = VGroup(lay_{idx}, arr_{idx})',
+                f'        self.set_caption("{cap}")',
+                f'        if prev_stage is not None:',
+                f'            self.play(FadeTransform(prev_stage, lay_{idx}), LaggedStart(*[GrowArrow(a) for a in arr_{idx}], lag_ratio=0.2), run_time=1.2)',
+                f'        else:',
+                f'            self.play(FadeIn(lay_{idx}), GrowArrow(arr_{idx}[0]), run_time=1.2)',
+                f'        self.play(Circumscribe(lay_{idx}[-1], color=GREEN_C), run_time=1.0)',
+                f'        self.wait({max(0.3, dur - 2.6):.2f})',
+                f'        prev_stage = stage_{idx}',
+            ])
+
+    return "\n".join(lines) + "\n"
+
+
 def _deterministic_manim_code(scene: SceneSpec, scene_class_name: str, duration_sec: float) -> str:
-    return _deterministic_beat_code(scene, 1, scene.narration_script, scene_class_name, duration_sec)
+    return _continuous_multi_beat_code(scene, scene_class_name, duration_sec)
 
 
 async def _generate_manim_code(
@@ -415,28 +525,39 @@ async def render_manim_scene(
     duration = scene.duration_sec or 15.0
 
     if scene.beats and len(scene.beats) >= 2:
-        print(f"  Rendering {scene.scene_id} across {len(scene.beats)} synced beats ({duration:.1f}s)...")
-        beat_mp4s: list[Path] = []
-        for idx, b in enumerate(scene.beats):
-            print(f"    Beat {idx+1}/{len(scene.beats)} ({b.duration_sec:.1f}s)...")
-            clip = await _render_beat_clip(
-                scene, idx, b.text, max(2.5, b.duration_sec), video_dir, quality, use_llm
-            )
-            beat_mp4s.append(clip)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as lf:
-            for p in beat_mp4s:
-                lf.write(f"file '{p.resolve()}'\n")
-            list_path = lf.name
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path, "-c", "copy", str(output_video)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        Path(list_path).unlink(missing_ok=True)
-        scene.video_path = str(output_video.relative_to(out_dir))
-        print(f"    ✓ Rendered multi-beat scene: {output_video}")
-        return output_video
+        print(f"  Rendering {scene.scene_id} as continuous single-canvas scene ({len(scene.beats)} beats, {duration:.1f}s)...")
+        scene_class_name = scene.scene_id.replace('-', '_').title().replace('_', '') + "ContinuousScene"
+        scene_file = video_dir / f"{scene.scene_id}.py"
+
+        if use_llm:
+            err_fb = ""
+            for attempt in range(1, max_retries + 1):
+                code = await _generate_manim_code(scene, duration, err_fb, scene_class_name)
+                actual_cls = _extract_scene_class_name(code) or scene_class_name
+                scene_file.write_text(f"{TEACHING_SCENE_BASE}\n\n{code}")
+                ok, stderr, vp = _run_manim(scene_file, actual_cls, quality, video_dir)
+                if ok and vp:
+                    has_issues, fb = _check_bounding_box_overlap(scene_file, actual_cls)
+                    if not has_issues or attempt == max_retries:
+                        import shutil
+                        shutil.copy2(vp, output_video)
+                        scene.video_path = str(output_video.relative_to(out_dir))
+                        print(f"    ✓ Rendered continuous LLM scene: {output_video}")
+                        return output_video
+                    err_fb = f"Layout check failed: {fb}"
+                else:
+                    err_fb = f"Manim error:\n{stderr[-600:]}"
+
+        code = _continuous_multi_beat_code(scene, scene_class_name, duration)
+        scene_file.write_text(f"{TEACHING_SCENE_BASE}\n\n{code}")
+        ok, stderr, vp = _run_manim(scene_file, scene_class_name, quality, video_dir)
+        if ok and vp:
+            import shutil
+            shutil.copy2(vp, output_video)
+            scene.video_path = str(output_video.relative_to(out_dir))
+            print(f"    ✓ Rendered continuous morphing scene: {output_video}")
+            return output_video
+        raise RuntimeError(f"Failed to render continuous scene {scene.scene_id}: {stderr}")
 
     scene_class_name = scene.scene_id.replace('-', '_').title().replace('_', '') + "Scene"
     scene_file = video_dir / f"{scene.scene_id}.py"
