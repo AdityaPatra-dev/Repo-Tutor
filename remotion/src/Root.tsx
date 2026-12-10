@@ -5,6 +5,7 @@ import { slide } from "@remotion/transitions/slide";
 import { CodeWalkthrough } from "./components/CodeWalkthrough";
 import { FolderTree } from "./components/FolderTree";
 import { ContributeTerminal } from "./components/ContributeTerminal";
+import { RemocnSceneRouter } from "./components/RemocnSceneRouter";
 
 export interface CodeBeat {
   startSec: number;
@@ -18,6 +19,7 @@ export interface SceneProps {
   language?: string;
   filePath?: string;
   iconUri?: string;
+  remocnPreset?: string;
   highlightLines?: number[];
   beats?: CodeBeat[];
   title?: string;
@@ -31,6 +33,18 @@ export interface SceneProps {
 export const RepoTutorScene: React.FC<SceneProps> = (props) => {
   const fps = 30;
   const totalFrames = Math.max(45, Math.round((props.durationSec || 10) * fps));
+
+  if (props.remocnPreset) {
+    return (
+      <RemocnSceneRouter
+        preset={props.remocnPreset}
+        title={props.title}
+        code={props.code}
+        filePath={props.filePath}
+        beats={props.beats || []}
+      />
+    );
+  }
 
   if (props.sceneKind === "contribute") {
     return (

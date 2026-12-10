@@ -65,11 +65,26 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
                 "highlightLines": list(range(start_idx, end_idx + 1)),
             })
 
+    preset = scene.visual_brief.get("remocn_preset")
+    if not preset and scene.scene_kind in ("architecture", "overview", "data_flow", "prerequisite_primer"):
+        text_blob = f"{scene.title} {scene.narration_script}".lower()
+        if any(k in text_blob for k in ("neural", "llm", "agent", "model", "ai")):
+            preset = "neural-pulse"
+        elif any(k in text_blob for k in ("docker", "deploy", "ci", "build", "container")):
+            preset = "deploy-pipeline"
+        elif any(k in text_blob for k in ("tree", "branch", "folder")):
+            preset = "branch-tree"
+        elif any(k in text_blob for k in ("data", "stream", "sankey")):
+            preset = "sankey-flow"
+        else:
+            preset = "flow-builder"
+
     props = {
         "code": code or scene.narration_script,
         "language": language,
         "filePath": file_path or "README.md",
         "iconUri": resolve_icon_data_uri(language or file_path, default="code"),
+        "remocnPreset": preset,
         "highlightLines": highlight_lines,
         "beats": beats_payload,
         "title": scene.title,
