@@ -1,0 +1,167 @@
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import List, Dict, Any
+
+from src.config import CoursePlan, SceneSpec
+
+def run_ffmpeg(cmd: List[str], description: str = "") -> None:
+    """Execute ffmpeg command with error handling."""
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        print(f"✓ {description}")
+    except subprocess.CalledProcessError as e:
+        print(f"✗ {description} failed: {e.stderr or e.stdout}")
+        raise
+
+def _pick_h264_encoder() -> list[str]:
+    """Use libx264 if available, otherwise fall back to libopenh264 (e.g., Fedora ffmpeg)."""
+    try:
+        out = subprocess.run(["ffmpeg", "-encoders"], capture_output=True, text=True, check=True).stdout
+        if "libx264" in out:
+            return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+        if "libopenh264" in out:
+            return ["-c:v", "libopenh264", "-b:v", "2M"]
+    except Exception:
+        pass
+    return ["-c:v", "mpeg4", "-q:v", "5"]
+
+
+def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subtitle_path: Path = None) -> None:
+    """Mux video and audio, normalizing to 1280x720@30fps + AAC so chapters concat cleanly."""
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(video_path),
+        "-i", str(audio_path),
+        "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
+        *_pick_h264_encoder(),
+        "-c:a", "aac", "-b:a", "128k",
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-shortest",
+        str(output_path),
+    ]
+    run_ffmpeg(cmd, f"Muxed {video_path.name} + {audio_path.name}")
+
+def concat_videos(input_paths: List[Path], output_path: Path) -> None:
+    """Concatenate multiple video files using ffmpeg concat."""
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as list_file:
+        for p in input_paths:
+            list_file.write(f"file '{p.resolve()}'\n")
+        list_path = list_file.name
+    cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path, "-c", "copy", str(output_path)]
+    run_ffmpeg(cmd, f"Concatenated {len(input_paths)} videos")
+    os.unlink(list_path)
+
+def _probe_duration_ms(video_path: Path) -> int:
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        return max(1000, int(float(out) * 1000))
+    except Exception:
+        return 10000
+
+
+def generate_chapter_metadata(
+    chapter_titles: List[str],
+    output_path: Path,
+    chapter_videos: List[Path] | None = None,
+) -> None:
+    """Generate valid FFMETADATA1 chapter file."""
+    lines = [";FFMETADATA1"]
+    cursor_ms = 0
+    for idx, title in enumerate(chapter_titles):
+        dur_ms = _probe_duration_ms(chapter_videos[idx]) if chapter_videos else 10000
+        end_ms = cursor_ms + dur_ms
+        lines.extend([
+            "[CHAPTER]",
+            "TIMEBASE=1/1000",
+            f"START={cursor_ms}",
+            f"END={end_ms}",
+            f"title={title}",
+        ])
+        cursor_ms = end_ms
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def add_chapter_metadata(input_video: Path, metadata_path: Path, output_video: Path) -> None:
+    """Add FFMETADATA1 chapter markers to a video file."""
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(input_video),
+        "-f", "ffmetadata",
+        "-i", str(metadata_path),
+        "-map_metadata", "1",
+        "-c", "copy",
+        str(output_video),
+    ]
+    run_ffmpeg(cmd, f"Added chapter metadata to {output_video.name}")
+
+def compose_course_video(plan: CoursePlan, out_dir: Path) -> Path:
+    """Compose course video from scene videos and audio.
+    Returns path to final course.mp4
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    chapters_dir = out_dir / "chapters"
+    chapters_dir.mkdir(parents=True, exist_ok=True)
+
+    # Process each chapter
+    chapter_videos: List[Path] = []
+    chapter_titles: List[str] = []
+
+    for ch in plan.chapters:
+        ch_dir = chapters_dir / ch.chapter_id
+        ch_dir.mkdir(parents=True, exist_ok=True)
+        scene_videos: List[Path] = []
+        for scene in ch.scenes:
+            if not scene.video_path or not scene.audio_path:
+                continue
+            video_file = Path(scene.video_path) if Path(scene.video_path).exists() else (out_dir / scene.video_path)
+            if not video_file.exists():
+                video_file = out_dir.parent / scene.video_path
+            audio_file = Path(scene.audio_path) if Path(scene.audio_path).exists() else (out_dir / scene.audio_path)
+            if not audio_file.exists():
+                audio_file = out_dir.parent / scene.audio_path
+            output_scene = ch_dir / f"{scene.scene_id}.mp4"
+            # Mux video and audio
+            mux_video_audio(video_file, audio_file, output_scene, scene.subtitle_path)
+            scene_videos.append(output_scene)
+        if not scene_videos:
+            continue
+        # Concatenate scenes in chapter
+        chapter_video = chapters_dir / f"{ch.chapter_id}.mp4"
+        concat_videos(scene_videos, chapter_video)
+        chapter_videos.append(chapter_video)
+        chapter_titles.append(ch.title)
+
+    if not chapter_videos:
+        raise RuntimeError("No chapters with video found")
+
+    # Concatenate all chapters into single video
+    course_concat = out_dir / "course_no_metadata.mp4"
+    concat_videos(chapter_videos, course_concat)
+
+    # Add chapter metadata
+    metadata_file = out_dir / "chapter_metadata.txt"
+    generate_chapter_metadata(chapter_titles, metadata_file, chapter_videos)
+    final_course = out_dir / "course.mp4"
+    add_chapter_metadata(course_concat, metadata_file, final_course)
+
+    # Clean up temporary files
+    course_concat.unlink(missing_ok=True)
+    metadata_file.unlink(missing_ok=True)
+
+    print(f"✓ Generated course video: {final_course}")
+    return final_course
