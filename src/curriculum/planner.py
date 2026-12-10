@@ -143,7 +143,7 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
                 chapter_id="ch01_overview",
                 title=f"What {kb.project_name} Does & System Map",
                 learning_objective=f"Understand the high-level architecture of {kb.project_name}.",
-                renderer="manim",
+                renderer="remotion_code",
                 scene_kind="architecture",
                 narration_script=(
                     f"Welcome to {kb.project_name}. In this course, we'll trace how the codebase works "
@@ -152,7 +152,8 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
                 ),
                 evidence=ch1_ev,
                 visual_brief={
-                    "style": "zacharyllm_manim",
+                    "style": "remocn",
+                    "remocn_preset": "flow-builder",
                     "diagram_type": "architecture_graph",
                     "nodes": kb.entry_points[:5] or [f.path for f in kb.files[:5]],
                     "edges": kb.graph_edges[:10],

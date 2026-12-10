@@ -102,7 +102,10 @@ export const CodeWalkthrough: React.FC<CodeWalkthroughProps> = ({
     [0, 1],
     [Math.max(0, targetOffsetLines - 2) * lineHeightPx, targetOffsetLines * lineHeightPx]
   );
-  const zoomScale = interpolate(beatSpring, [0, 0.5, 1], [1.0, 1.018, 1.01]);
+  const zoomScale =
+    interpolate(beatSpring, [0, 0.5, 1], [1.0, 1.018, 1.01]) +
+    Math.sin(frame / 22) * 0.004;
+  const glowAlpha = 0.16 + 0.08 * Math.sin(frame / 10);
   const progressPct = Math.min(100, (frame / Math.max(1, durationInFrames)) * 100);
 
   const displayLines: TokenSpan[][] =
@@ -207,7 +210,7 @@ export const CodeWalkthrough: React.FC<CodeWalkthroughProps> = ({
                     padding: "0 20px",
                     fontSize: 17,
                     opacity: isHighlighted || activeHighlights.length === 0 ? 1 : 0.25,
-                    backgroundColor: isHighlighted ? "rgba(56, 139, 253, 0.22)" : "transparent",
+                    backgroundColor: isHighlighted ? `rgba(56, 139, 253, ${glowAlpha.toFixed(3)})` : "transparent",
                     borderLeft: isHighlighted ? "4px solid #58a6ff" : "4px solid transparent",
                   }}
                 >
