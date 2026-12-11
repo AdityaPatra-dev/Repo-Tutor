@@ -1,0 +1,985 @@
+{
+  "$defs": {
+    "ArchEdgeV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target"
+      ],
+      "title": "ArchEdgeV2",
+      "type": "object"
+    },
+    "ArchFlowPayload": {
+      "properties": {
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/ArchNodeV2"
+          },
+          "minItems": 1,
+          "title": "Nodes",
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/ArchEdgeV2"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/ArchStepV2"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "nodes",
+        "steps"
+      ],
+      "title": "ArchFlowPayload",
+      "type": "object"
+    },
+    "ArchNodeV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subtitle"
+        },
+        "kind": {
+          "default": "module",
+          "enum": [
+            "server",
+            "database",
+            "queue",
+            "file",
+            "terminal",
+            "folder",
+            "git",
+            "api",
+            "cpu",
+            "transform",
+            "module"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "accent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accent"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "ArchNodeV2",
+      "type": "object"
+    },
+    "ArchStepV2": {
+      "properties": {
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "endFrame": {
+          "exclusiveMinimum": 0,
+          "title": "Endframe",
+          "type": "integer"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "activeNodes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Activenodes",
+          "type": "array"
+        },
+        "activeEdges": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Activeedges",
+          "type": "array"
+        },
+        "cameraFocus": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "overview",
+          "title": "Camerafocus"
+        }
+      },
+      "required": [
+        "startFrame",
+        "endFrame",
+        "caption"
+      ],
+      "title": "ArchStepV2",
+      "type": "object"
+    },
+    "CodeCalloutV2": {
+      "properties": {
+        "line": {
+          "minimum": 1,
+          "title": "Line",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "accent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accent"
+        }
+      },
+      "required": [
+        "line",
+        "label"
+      ],
+      "title": "CodeCalloutV2",
+      "type": "object"
+    },
+    "EvidenceRefV2": {
+      "properties": {
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "start_line": {
+          "minimum": 1,
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "end_line": {
+          "minimum": 1,
+          "title": "End Line",
+          "type": "integer"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        }
+      },
+      "required": [
+        "file_path",
+        "start_line",
+        "end_line"
+      ],
+      "title": "EvidenceRefV2",
+      "type": "object"
+    },
+    "ExecutionStepV2": {
+      "properties": {
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "endFrame": {
+          "exclusiveMinimum": 0,
+          "title": "Endframe",
+          "type": "integer"
+        },
+        "highlightLines": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Highlightlines",
+          "type": "array"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "focusTarget": {
+          "default": "overview",
+          "enum": [
+            "overview",
+            "code",
+            "state"
+          ],
+          "title": "Focustarget",
+          "type": "string"
+        },
+        "edgeLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edgelabel"
+        },
+        "inputEntries": {
+          "items": {
+            "$ref": "#/$defs/StateEntryV2"
+          },
+          "title": "Inputentries",
+          "type": "array"
+        },
+        "outputEntries": {
+          "items": {
+            "$ref": "#/$defs/StateEntryV2"
+          },
+          "title": "Outputentries",
+          "type": "array"
+        }
+      },
+      "required": [
+        "startFrame",
+        "endFrame",
+        "caption"
+      ],
+      "title": "ExecutionStepV2",
+      "type": "object"
+    },
+    "ExecutionTracePayload": {
+      "properties": {
+        "filePath": {
+          "title": "Filepath",
+          "type": "string"
+        },
+        "language": {
+          "default": "python",
+          "title": "Language",
+          "type": "string"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/ExecutionStepV2"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "filePath",
+        "code",
+        "steps"
+      ],
+      "title": "ExecutionTracePayload",
+      "type": "object"
+    },
+    "HeapEntryV2": {
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        },
+        "changed": {
+          "default": false,
+          "title": "Changed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "HeapEntryV2",
+      "type": "object"
+    },
+    "HeapObjectV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "typeLabel": {
+          "title": "Typelabel",
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/HeapEntryV2"
+          },
+          "title": "Entries",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "typeLabel"
+      ],
+      "title": "HeapObjectV2",
+      "type": "object"
+    },
+    "MagicCodePayload": {
+      "properties": {
+        "filePath": {
+          "title": "Filepath",
+          "type": "string"
+        },
+        "language": {
+          "default": "python",
+          "title": "Language",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/MagicCodeStepV2"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "filePath",
+        "steps"
+      ],
+      "title": "MagicCodePayload",
+      "type": "object"
+    },
+    "MagicCodeStepV2": {
+      "properties": {
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "endFrame": {
+          "exclusiveMinimum": 0,
+          "title": "Endframe",
+          "type": "integer"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "highlightLines": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Highlightlines",
+          "type": "array"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "callout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeCalloutV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "startFrame",
+        "endFrame",
+        "code",
+        "caption"
+      ],
+      "title": "MagicCodeStepV2",
+      "type": "object"
+    },
+    "MemoryStatePayload": {
+      "properties": {
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/MemoryStepV2"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "MemoryStatePayload",
+      "type": "object"
+    },
+    "MemoryStepV2": {
+      "properties": {
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "endFrame": {
+          "exclusiveMinimum": 0,
+          "title": "Endframe",
+          "type": "integer"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "stackVars": {
+          "items": {
+            "$ref": "#/$defs/StackFrameVarV2"
+          },
+          "title": "Stackvars",
+          "type": "array"
+        },
+        "heapObjects": {
+          "items": {
+            "$ref": "#/$defs/HeapObjectV2"
+          },
+          "title": "Heapobjects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "startFrame",
+        "endFrame",
+        "caption"
+      ],
+      "title": "MemoryStepV2",
+      "type": "object"
+    },
+    "RepoIntroPayload": {
+      "properties": {
+        "repoName": {
+          "title": "Reponame",
+          "type": "string"
+        },
+        "tagline": {
+          "title": "Tagline",
+          "type": "string"
+        },
+        "cliCommand": {
+          "title": "Clicommand",
+          "type": "string"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "treeItems": {
+          "items": {
+            "$ref": "#/$defs/RepoTreeItemV2"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Treeitems",
+          "type": "array"
+        }
+      },
+      "required": [
+        "repoName",
+        "tagline",
+        "cliCommand",
+        "caption",
+        "treeItems"
+      ],
+      "title": "RepoIntroPayload",
+      "type": "object"
+    },
+    "RepoTreeItemV2": {
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "kind": {
+          "default": "file",
+          "enum": [
+            "server",
+            "database",
+            "queue",
+            "file",
+            "terminal",
+            "folder",
+            "git",
+            "api",
+            "cpu",
+            "transform",
+            "module"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "highlight": {
+          "default": false,
+          "title": "Highlight",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "role"
+      ],
+      "title": "RepoTreeItemV2",
+      "type": "object"
+    },
+    "SequenceActorV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subtitle"
+        },
+        "kind": {
+          "default": "module",
+          "enum": [
+            "server",
+            "database",
+            "queue",
+            "file",
+            "terminal",
+            "folder",
+            "git",
+            "api",
+            "cpu",
+            "transform",
+            "module"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "accent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accent"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "SequenceActorV2",
+      "type": "object"
+    },
+    "SequenceFlowPayload": {
+      "properties": {
+        "actors": {
+          "items": {
+            "$ref": "#/$defs/SequenceActorV2"
+          },
+          "minItems": 2,
+          "title": "Actors",
+          "type": "array"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/SequenceMessageV2"
+          },
+          "minItems": 1,
+          "title": "Messages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "actors",
+        "messages"
+      ],
+      "title": "SequenceFlowPayload",
+      "type": "object"
+    },
+    "SequenceMessageV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "from": {
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "title": "To",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "kind": {
+          "default": "request",
+          "enum": [
+            "request",
+            "response",
+            "async"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "durationFrames": {
+          "default": 24,
+          "exclusiveMinimum": 0,
+          "title": "Durationframes",
+          "type": "integer"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "to",
+        "label",
+        "startFrame",
+        "caption"
+      ],
+      "title": "SequenceMessageV2",
+      "type": "object"
+    },
+    "StackFrameVarV2": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "refId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refid"
+        },
+        "inlineValue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inlinevalue"
+        },
+        "accent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accent"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "StackFrameVarV2",
+      "type": "object"
+    },
+    "StateEntryV2": {
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        },
+        "status": {
+          "default": "unchanged",
+          "enum": [
+            "unchanged",
+            "read",
+            "added",
+            "updated"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "StateEntryV2",
+      "type": "object"
+    },
+    "TimelineEventV2": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "layer": {
+          "enum": [
+            "camera",
+            "code",
+            "state",
+            "data_flow",
+            "caption"
+          ],
+          "title": "Layer",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "startFrame": {
+          "minimum": 0,
+          "title": "Startframe",
+          "type": "integer"
+        },
+        "durationFrames": {
+          "exclusiveMinimum": 0,
+          "title": "Durationframes",
+          "type": "integer"
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependson",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "layer",
+        "target",
+        "startFrame",
+        "durationFrames"
+      ],
+      "title": "TimelineEventV2",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0",
+      "default": "2.0",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "sceneId": {
+      "title": "Sceneid",
+      "type": "string"
+    },
+    "primitive": {
+      "enum": [
+        "repo_intro",
+        "arch_flow",
+        "magic_code",
+        "execution_trace",
+        "sequence_flow",
+        "memory_state"
+      ],
+      "title": "Primitive",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "subtitle": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Subtitle"
+    },
+    "provenance": {
+      "default": "static_inference",
+      "enum": [
+        "observed",
+        "test_derived",
+        "static_inference",
+        "illustrative"
+      ],
+      "title": "Provenance",
+      "type": "string"
+    },
+    "fps": {
+      "const": 30,
+      "default": 30,
+      "title": "Fps",
+      "type": "integer"
+    },
+    "durationFrames": {
+      "minimum": 30,
+      "title": "Durationframes",
+      "type": "integer"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/EvidenceRefV2"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "timelineEvents": {
+      "items": {
+        "$ref": "#/$defs/TimelineEventV2"
+      },
+      "title": "Timelineevents",
+      "type": "array"
+    },
+    "payload": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RepoIntroPayload"
+        },
+        {
+          "$ref": "#/$defs/ArchFlowPayload"
+        },
+        {
+          "$ref": "#/$defs/MagicCodePayload"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTracePayload"
+        },
+        {
+          "$ref": "#/$defs/SequenceFlowPayload"
+        },
+        {
+          "$ref": "#/$defs/MemoryStatePayload"
+        }
+      ],
+      "title": "Payload"
+    }
+  },
+  "required": [
+    "sceneId",
+    "primitive",
+    "title",
+    "durationFrames",
+    "payload"
+  ],
+  "title": "AnimationDirectionV2",
+  "type": "object"
+}

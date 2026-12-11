@@ -105,15 +105,16 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
 def run_remotion_render(
     props_path: Path,
     output_mp4: Path,
+    composition_id: str = "RepoTutorScene",
 ) -> Optional[Path]:
-    """Run `npx remotion render src/index.ts RepoTutorScene`."""
+    """Run `npx remotion render src/index.ts <composition_id>`."""
     remotion_dir = Path(__file__).resolve().parent.parent.parent / "remotion"
     cmd = [
         "npx",
         "remotion",
         "render",
         "src/index.ts",
-        "RepoTutorScene",
+        composition_id,
         str(output_mp4.resolve()),
         "--props",
         str(props_path.resolve()),
@@ -166,3 +167,20 @@ async def render_remotion_scene(
         print(f"Remotion attempt {attempt + 1} failed, retrying...")
 
     raise RuntimeError(f"Failed to render Remotion scene {scene.scene_id} after {max_retries} attempts")
+
+
+def render_v2_direction(
+    direction: Any,
+    out_dir: Path,
+) -> Path:
+    """Serialize a validated AnimationDirectionV2 and render via `RepoTutorV2Scene`."""
+    video_dir = out_dir / "video"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    props_path = video_dir / f"{direction.sceneId}_v2_props.json"
+    props_path.write_text(direction.model_dump_json(indent=2, by_alias=True), encoding="utf-8")
+    output_mp4 = video_dir / f"{direction.sceneId}_v2.mp4"
+    rendered = run_remotion_render(props_path, output_mp4, composition_id="RepoTutorV2Scene")
+    if not rendered:
+        raise RuntimeError(f"Failed to render V2 scene {direction.sceneId}")
+    return rendered
+

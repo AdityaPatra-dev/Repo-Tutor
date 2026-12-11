@@ -6,6 +6,8 @@ import { CodeWalkthrough } from "./components/CodeWalkthrough";
 import { FolderTree } from "./components/FolderTree";
 import { ContributeTerminal } from "./components/ContributeTerminal";
 import { RemocnSceneRouter } from "./components/RemocnSceneRouter";
+import { V2SceneRouter } from "./components/V2SceneRouter";
+import { AnimationDirectionV2 } from "./schema/animationDirection";
 import { DesignSystemPreview } from "./design/DesignSystemPreview";
 import { FetchRepoMilestone } from "./milestones/FetchRepoMilestone";
 import { PocketFlowArchDemo } from "./milestones/PocketFlowArchDemo";
@@ -182,6 +184,36 @@ export const RemotionRoot: React.FC = () => {
         fps={30}
         width={1920}
         height={1080}
+      />
+      <Composition
+        id="RepoTutorV2Scene"
+        component={V2SceneRouter as unknown as React.FC<Record<string, unknown>>}
+        durationInFrames={300}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{
+          schemaVersion: "2.0",
+          sceneId: "v2_default",
+          primitive: "repo_intro",
+          title: "Repo-Tutor V2",
+          provenance: "static_inference",
+          fps: 30,
+          durationFrames: 150,
+          payload: {
+            repoName: "Repo-Tutor",
+            tagline: "Code-first motion explainer",
+            cliCommand: "python -m src.cli",
+            caption: "Repo-Tutor V2",
+            treeItems: [{ path: "src/cli.py", role: "CLI entry", kind: "terminal", highlight: true }],
+          },
+        } as unknown as Record<string, unknown>}
+        calculateMetadata={({ props }) => {
+          const d = props as unknown as AnimationDirectionV2;
+          return {
+            durationInFrames: Math.max(30, Number(d.durationFrames || 150)),
+          };
+        }}
       />
     </>
   );
