@@ -303,10 +303,16 @@ def _continuous_multi_beat_code(
                 f'            self.play(FadeIn(hub_{idx}, scale=0.85), run_time=0.8)',
                 f'        self.set_caption("{cap}")',
                 f'        self.play(LaggedStart(*[GrowArrow(a) for a in arr_{idx}], lag_ratio=0.15), LaggedStart(*[FadeIn(c, shift=UP*0.2) for c in ch_{idx}], lag_ratio=0.15), run_time=1.2)',
-                f'        d_{idx} = Dot(color=YELLOW_C, radius=0.09).move_to(arr_{idx}[0].get_start())',
-                f'        self.play(MoveAlongPath(d_{idx}, arr_{idx}[0]), Indicate(ch_{idx}[0], color=YELLOW_C), run_time=1.0)',
-                f'        self.remove(d_{idx})',
-                f'        self.wait({max(0.3, dur - 3.4):.2f})',
+                f'        elapsed_{idx} = 2.0',
+                f'        step_{idx} = 0',
+                f'        while elapsed_{idx} < {dur:.2f} - 1.2:',
+                f'            k = step_{idx} % len(arr_{idx})',
+                f'            d_{idx} = Dot(color=YELLOW_C, radius=0.09).move_to(arr_{idx}[k].get_start())',
+                f'            self.play(MoveAlongPath(d_{idx}, arr_{idx}[k]), Indicate(ch_{idx}[k], color=YELLOW_C), run_time=1.2)',
+                f'            self.remove(d_{idx})',
+                f'            elapsed_{idx} += 1.2',
+                f'            step_{idx} += 1',
+                f'        self.wait(max(0.2, {dur:.2f} - elapsed_{idx}))',
                 f'        prev_stage = stage_{idx}',
             ])
         elif mode == 1:
@@ -323,8 +329,12 @@ def _continuous_multi_beat_code(
                 f'            self.play(FadeTransform(prev_stage, st_{idx}), Create(track_{idx}), FadeIn(dots_{idx}), FadeIn(cur_{idx}), run_time=1.1)',
                 f'        else:',
                 f'            self.play(Create(track_{idx}), FadeIn(st_{idx}), FadeIn(dots_{idx}), FadeIn(cur_{idx}), run_time=1.1)',
-                f'        self.play(cur_{idx}.animate.move_to(dots_{idx}[-1].get_center()), Indicate(st_{idx}[-1], color=YELLOW_C), run_time=1.4)',
-                f'        self.wait({max(0.3, dur - 2.9):.2f})',
+                f'        elapsed_{idx} = 1.1',
+                f'        for k in range(max(2, int(({dur:.2f} - 1.5) / 1.4))):',
+                f'            tgt = k % len(dots_{idx})',
+                f'            self.play(cur_{idx}.animate.move_to(dots_{idx}[tgt].get_center()), Indicate(st_{idx}[tgt], color=YELLOW_C), run_time=1.4)',
+                f'            elapsed_{idx} += 1.4',
+                f'        self.wait(max(0.2, {dur:.2f} - elapsed_{idx}))',
                 f'        prev_stage = stage_{idx}',
             ])
         elif mode == 2:
@@ -422,14 +432,16 @@ def _run_manim(scene_file: Path, scene_class: str, quality: str = "l", output_di
             capture_output=True,
             text=True,
             cwd=scene_file.parent,
-            timeout=90,
+            timeout=180,
         )
 
         if result.returncode == 0:
-            # Find the generated video
+            # Find the generated video across 1080p/720p/480p folders
             video_patterns = [
-                output_dir / "media" / "videos" / scene_file.stem / f"{quality}480p15" / f"{scene_class}.mp4",
+                output_dir / "media" / "videos" / scene_file.stem / "1080p60" / f"{scene_class}.mp4",
+                output_dir / "media" / "videos" / scene_file.stem / "720p30" / f"{scene_class}.mp4",
                 output_dir / "media" / "videos" / scene_file.stem / "480p15" / f"{scene_class}.mp4",
+                output_dir / "media" / "videos" / "1080p60" / f"{scene_class}.mp4",
                 output_dir / "media" / "videos" / "480p15" / f"{scene_class}.mp4",
             ]
             for vp in video_patterns:
@@ -514,7 +526,7 @@ async def render_manim_scene(
     scene: SceneSpec,
     out_dir: Path,
     skip_vlm: bool = False,
-    quality: str = "l",
+    quality: str = "h",
     max_retries: int = 3,
     use_llm: bool = True,
 ) -> Path:
@@ -629,7 +641,7 @@ async def render_all_manim_scenes(
     scenes: list[SceneSpec],
     out_dir: Path,
     skip_vlm: bool = False,
-    quality: str = "l",
+    quality: str = "h",
     max_retries: int = 3,
     use_llm: bool = True,
 ) -> list[Path]:

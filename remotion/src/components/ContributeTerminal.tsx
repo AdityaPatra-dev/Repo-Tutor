@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { useCurrentFrame, useVideoConfig } from "remotion";
+import React from "react";
+import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 
 interface ContributeTerminalProps {
   sceneId: string;
@@ -7,116 +7,113 @@ interface ContributeTerminalProps {
   testCommands?: string[];
 }
 
-export const ContributeTerminal: React.FC<ContributeTerminalProps> = ({ sceneId, setupCommands = [], testCommands = [] }) => {
+export const ContributeTerminal: React.FC<ContributeTerminalProps> = ({
+  setupCommands = [],
+  testCommands = [],
+}) => {
   const frame = useCurrentFrame();
-  const videoConfig = useVideoConfig();
-  const totalDuration = videoConfig.durationInFrames / videoConfig.fps;
-  const [displayedCommands, setDisplayedCommands] = useState<string[]>([]);
-  const [currentCommand, setCurrentCommand] = useState(0);
+  const { fps, durationInFrames } = useVideoConfig();
+  const currentSec = frame / fps;
+  const totalSec = Math.max(1, durationInFrames / fps);
 
-  useEffect(() => {
-    const totalSteps = setupCommands.length + testCommands.length;
-    const stepDuration = totalDuration / Math.max(totalSteps, 1);
-    const step = Math.min(Math.floor(frame / stepDuration), totalSteps - 1);
-    const allCommands = [...setupCommands, ...testCommands];
-    if (step < allCommands.length) {
-      setDisplayedCommands(allCommands.slice(0, step + 1));
-      setCurrentCommand(step);
+  const allCommands = React.useMemo(() => {
+    const list = [
+      ...setupCommands.map((c) => ({ kind: "Setup", cmd: c })),
+      ...testCommands.map((c) => ({ kind: "Verify", cmd: c })),
+    ];
+    if (list.length === 0) {
+      return [
+        { kind: "Clone", cmd: "git clone <repository-url> && cd repo" },
+        { kind: "Setup", cmd: "pip install -e ." },
+        { kind: "Verify", cmd: "pytest" },
+      ];
     }
-  }, [frame, setupCommands, testCommands, totalDuration]);
+    return list;
+  }, [setupCommands, testCommands]);
 
-  const getCommandStyle = (cmd: string, isCurrent: boolean) => {
-    return {
-      fontFamily: "monospace",
-      fontSize: "12px",
-      color: "#f8f9fa",
-      backgroundColor: "#212529",
-      padding: "8px",
-      borderLeft: isCurrent ? "4px solid #007bff" : "4px solid #343a40",
-      marginBottom: "4px",
-      opacity: isCurrent ? 1 : 0.6,
-    };
-  };
-
-  const renderPrompt = (isFirst: boolean) => (
-    <div
-      style={{
-        fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#6c757d",
-        marginBottom: "4px",
-      }}
-    >
-      {isFirst ? "$ " : "> "}
-    </div>
-  );
+  const stepDur = totalSec / allCommands.length;
+  const activeIdx = Math.min(allCommands.length - 1, Math.floor(currentSec / stepDur));
+  const stepProgress = (currentSec - activeIdx * stepDur) / Math.max(0.1, stepDur);
+  const typedChars = Math.max(1, Math.floor(interpolate(stepProgress, [0, 0.55], [0, allCommands[activeIdx].cmd.length], { extrapolateRight: "clamp" })));
+  const cursorVisible = Math.floor(frame / 12) % 2 === 0;
 
   return (
     <div
       style={{
-        backgroundColor: "#000000",
-        border: "1px solid #495057",
-        borderRadius: "8px",
-        padding: "12px",
+        width: "100%",
         height: "100%",
+        background: "radial-gradient(circle at top right, #161b22 0%, #0d1117 75%)",
+        padding: "56px 84px",
         display: "flex",
         flexDirection: "column",
-        fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        boxSizing: "border-box",
+        fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       }}
     >
+      <div style={{ fontSize: 38, fontWeight: 700, color: "#58a6ff", marginBottom: 24 }}>
+        How to Run, Test &amp; Contribute
+      </div>
+
       <div
         style={{
-          borderBottom: "1px solid #495057",
-          paddingBottom: "8px",
-          marginBottom: "12px",
+          flex: 1,
+          backgroundColor: "#0d1117",
+          border: "1px solid #30363d",
+          borderRadius: 16,
+          boxShadow: "0 24px 50px rgba(0,0,0,0.55)",
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
         }}
       >
-        <h3
+        <div
           style={{
-            margin: "0 0 4px 0",
-            fontSize: "14px",
-            fontWeight: "600",
-            color: "#e9ecef",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "14px 22px",
+            backgroundColor: "#161b22",
+            borderBottom: "1px solid #30363d",
           }}
         >
-          {sceneId} — Setup & Test
-        </h3>
-        <div style={{ fontSize: "11px", color: "#adb5bd" }}>{"Terminal simulation"}</div>
-      </div>
-      <div style={{ flex: 1, overflow: "auto", position: "relative" }}>
-        <div style={{ position: "absolute", top: "0", left: "0", right: "0", bottom: "0", backgroundColor: "#000000" }} />
-        {displayedCommands.map((cmd, idx) => (
-          <div key={idx} style={{ marginBottom: "4px" }}>
-            {renderPrompt(idx === 0)}
-            <div style={getCommandStyle(cmd, idx === currentCommand)}>{cmd}</div>
-            {idx < displayedCommands.length - 1 && (
+          <div style={{ display: "flex", gap: 10 }}>
+            <span style={{ width: 14, height: 14, borderRadius: "50%", backgroundColor: "#ff5f56" }} />
+            <span style={{ width: 14, height: 14, borderRadius: "50%", backgroundColor: "#ffbd2e" }} />
+            <span style={{ width: 14, height: 14, borderRadius: "50%", backgroundColor: "#27c93f" }} />
+          </div>
+          <div style={{ fontSize: 18, color: "#8b949e" }}>bash — contributor quickstart</div>
+          <div style={{ fontSize: 16, color: "#3fb950" }}>READY</div>
+        </div>
+
+        <div style={{ flex: 1, padding: "32px 36px", display: "flex", flexDirection: "column", gap: 20 }}>
+          {allCommands.slice(0, activeIdx + 1).map((item, idx) => {
+            const isCurrent = idx === activeIdx;
+            const shown = isCurrent ? item.cmd.slice(0, typedChars) : item.cmd;
+            return (
               <div
+                key={idx}
                 style={{
-                  fontFamily: "monospace",
-                  fontSize: "11px",
-                  color: "#6c757d",
-                  marginLeft: "24px",
-                  marginBottom: "4px",
+                  backgroundColor: isCurrent ? "rgba(56, 139, 253, 0.12)" : "#161b22",
+                  border: isCurrent ? "1px solid #388bfd" : "1px solid #30363d",
+                  borderLeft: isCurrent ? "5px solid #58a6ff" : "5px solid #3fb950",
+                  borderRadius: 10,
+                  padding: "18px 24px",
                 }}
               >
-                # (simulated output)
+                <div style={{ fontSize: 16, color: isCurrent ? "#58a6ff" : "#3fb950", marginBottom: 8, fontWeight: 700 }}>
+                  {item.kind}
+                </div>
+                <div style={{ fontSize: 26, color: "#e6edf3" }}>
+                  <span style={{ color: "#3fb950", marginRight: 12 }}>$</span>
+                  {shown}
+                  {isCurrent && cursorVisible && (
+                    <span style={{ display: "inline-block", width: 12, height: 26, backgroundColor: "#58a6ff", marginLeft: 4, verticalAlign: "middle" }} />
+                  )}
+                </div>
               </div>
-            )}
-          </div>
-        ))}
-        {displayedCommands.length === 0 && (
-          <div
-            style={{
-              color: "#6c757d",
-              fontStyle: "italic",
-              fontSize: "11px",
-              textAlign: "center",
-              marginTop: "40px",
-            }}
-          >
-            No commands to display
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
     </div>
   );
