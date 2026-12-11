@@ -23,10 +23,13 @@ export const V2SceneRouter: React.FC<AnimationDirectionV2> = (direction) => {
         <RepoIntroScene
           repoName={p.repoName}
           tagline={p.tagline}
+          repoUrl={p.repoUrl}
+          previewImageUrl={p.previewImageUrl}
           provenance={direction.provenance}
           cliCommand={p.cliCommand}
           treeItems={p.treeItems}
           caption={p.caption}
+          steps={p.steps}
         />
       );
     }

@@ -15,12 +15,22 @@ export type PrimitiveKind =
   | "sequence_flow"
   | "memory_state";
 
+export interface RepoIntroStep {
+  startFrame: number;
+  endFrame: number;
+  activeIndex: number;
+  caption: string;
+}
+
 export interface RepoIntroPayload {
   repoName: string;
   tagline: string;
+  repoUrl?: string;
+  previewImageUrl?: string;
   cliCommand: string;
   caption: string;
   treeItems: RepoTreeItem[];
+  steps?: RepoIntroStep[];
 }
 
 export interface ArchFlowPayload {

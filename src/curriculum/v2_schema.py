@@ -57,12 +57,22 @@ class RepoTreeItemV2(BaseModel):
     highlight: bool = False
 
 
+class RepoIntroStepV2(BaseModel):
+    startFrame: int = Field(ge=0)
+    endFrame: int = Field(gt=0)
+    activeIndex: int = Field(ge=0)
+    caption: str
+
+
 class RepoIntroPayload(BaseModel):
     repoName: str
     tagline: str
+    repoUrl: Optional[str] = None
+    previewImageUrl: Optional[str] = None
     cliCommand: str
     caption: str
-    treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=8)
+    treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=10)
+    steps: list[RepoIntroStepV2] = Field(default_factory=list)
 
 
 class ArchNodeV2(BaseModel):

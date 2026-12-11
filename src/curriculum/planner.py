@@ -42,44 +42,63 @@ def _read_lines(repo_dir: Path, rel_path: str, start: int, end: int) -> str:
 
 
 def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) -> list[ChapterPlan]:
-    """Insert a primer before the first chapter only for frameworks evidenced in repo files."""
-    file_paths_lower = [f.path.lower() for f in kb.files]
-    has_docker = any("dockerfile" in p or "docker-compose" in p for p in file_paths_lower)
-    frameworks = [
-        t for t in kb.tech_stack
-        if t not in BASE_LANGUAGES and (t.lower() != "docker" or has_docker)
-    ]
-    if not frameworks or not chapters:
+    """Insert a Whole-Repo Overview & File Tree scene as the first scene of Chapter 1."""
+    if not chapters:
         return chapters
 
-    primer_techs = frameworks[:3]
-    tech_list = ", ".join(primer_techs)
-    ev = (
-        [EvidenceRef(file_path=kb.entry_points[0], start_line=1, end_line=20)]
-        if kb.entry_points
-        else []
-    )
-    primer_scene = SceneSpec(
-        scene_id="ch01_s00_prereq",
+    # Summarize top-level files and directories dynamically from kb.files
+    top_entries: list[dict[str, str]] = []
+    seen_top: set[str] = set()
+    ep_set = set(kb.entry_points)
+    for f in kb.files:
+        top = f.path.split("/")[0]
+        if top.startswith(".") or top in seen_top:
+            continue
+        seen_top.add(top)
+        is_dir = "/" in f.path
+        if f.path in ep_set:
+            role = "Main entry point"
+        elif is_dir:
+            role = f"Module directory ({top}/)"
+        elif top.lower().startswith("readme"):
+            role = "Project documentation"
+        elif top.lower() in ("requirements.txt", "pyproject.toml", "package.json"):
+            role = "Dependencies & setup"
+        else:
+            role = f"{f.language} source file"
+        top_entries.append({
+            "path": f"{top}/" if is_dir else top,
+            "role": role,
+            "kind": "folder" if is_dir else "file",
+        })
+        if len(top_entries) >= 7:
+            break
+
+    tree_desc = ", ".join(item["path"] for item in top_entries[:5])
+    tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
+    ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
+
+    intro_scene = SceneSpec(
+        scene_id="ch01_s00_repo_overview",
         chapter_id=chapters[0].chapter_id,
-        title=f"Quick Primer: {tech_list}",
-        learning_objective=f"Understand the core role of {tech_list} in {kb.project_name} before reading the code.",
-        renderer="manim",
-        scene_kind="prerequisite_primer",
+        title=f"{kb.project_name}: Whole Repository Tour",
+        learning_objective=f"See the repository layout, key files, and entry points of {kb.project_name}.",
+        renderer="remotion_code",
+        scene_kind="overview",
         narration_script=(
-            f"Before we dive into {kb.project_name}'s source files, let's build quick mental models for "
-            f"{tech_list}. We only need the specific pieces this repository actually uses—not the entire ecosystem."
+            f"Welcome to {kb.project_name}, built with {tech_desc}. "
+            f"Looking at the repository structure, the key files and folders include {tree_desc}. "
+            f"We'll walk through how these pieces connect, then open the core source files one by one in execution order."
         ),
         evidence=ev,
         visual_brief={
-            "style": "zacharyllm_manim",
-            "concepts": primer_techs,
-            "diagram_type": "concept_blocks",
-            "target_duration_sec": 65,
+            "style": "remotion_code",
+            "repo_url": kb.repo_url,
+            "setup_commands": kb.setup_commands,
+            "tree_items": top_entries,
         },
     )
-    chapters[0].prerequisites = primer_techs
-    chapters[0].scenes.insert(0, primer_scene)
+    chapters[0].scenes.insert(0, intro_scene)
     return chapters
 
 
@@ -425,7 +444,7 @@ async def _enrich_with_llm(plan: CoursePlan, kb: RepoKnowledgeBase, repo_dir: Pa
 
     for ch in plan.chapters:
         for scene in ch.scenes:
-            if scene.scene_kind == "contribute":
+            if scene.scene_kind in ("contribute", "overview"):
                 continue
             snippets = []
             for ev in scene.evidence[:2]:

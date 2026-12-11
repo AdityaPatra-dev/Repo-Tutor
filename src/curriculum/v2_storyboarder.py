@@ -24,6 +24,7 @@ from src.curriculum.v2_schema import (
     ExecutionStepV2,
     ExecutionTracePayload,
     RepoIntroPayload,
+    RepoIntroStepV2,
     RepoTreeItemV2,
     StateEntryV2,
     validate_direction,
@@ -66,6 +67,25 @@ def _extract_code_facts(code_slice: str) -> list[StateEntryV2]:
     return facts[:4]
 
 
+def _github_opengraph_url(repo_url: Optional[str]) -> Optional[str]:
+    if not repo_url:
+        return None
+    m = re.match(r"https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", repo_url.strip())
+    if not m:
+        return None
+    return f"https://opengraph.githubassets.com/1/{m.group(1)}/{m.group(2)}"
+
+
+def _extract_spoken_nodes(narration: str) -> list[str]:
+    """Extract ordered CamelCase symbol names explicitly mentioned in narration."""
+    candidates = re.findall(r"\b([A-Z][a-zA-Z0-9]{2,}[A-Z][a-zA-Z0-9]*)\b", narration or "")
+    seen: list[str] = []
+    for c in candidates:
+        if c not in seen and c not in ("PocketFlow", "GitHub", "ZacharyLLM", "RepoTutor"):
+            seen.append(c)
+    return seen[:8]
+
+
 def _shorten_caption(text: str, limit: int = 165) -> str:
     text = " ".join(text.split())
     if len(text) <= limit:
@@ -93,6 +113,76 @@ def build_deterministic_direction(
         )
         for e in (scene.evidence or [])
     ]
+
+    # 0. Whole-Repo Overview & File Tree scene -> RepoIntroPayload with GitHub preview + timed tree walk
+    if scene.scene_kind == "overview" and scene.visual_brief.get("tree_items"):
+        raw_items = scene.visual_brief.get("tree_items") or []
+        tree_items = [
+            RepoTreeItemV2(
+                path=str(it.get("path", "")),
+                role=str(it.get("role", "Repository item")),
+                kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module") else "file",
+                highlight=(idx == 0),
+            )
+            for idx, it in enumerate(raw_items[:8])
+        ]
+        setup_cmds = scene.visual_brief.get("setup_commands") or []
+        repo_url = scene.visual_brief.get("repo_url")
+        cli_cmd = setup_cmds[0] if setup_cmds else f"git clone {repo_url}" if repo_url else f"cd {repo_dir.name}"
+        cues = [
+            VisualCue(
+                cue_id=f"tree_{idx}",
+                spoken_text=item.path.strip("/").split(".")[0],
+                target_id=str(idx),
+                caption=_shorten_caption(f"{item.path} — {item.role}"),
+                action="highlight",
+                lifecycle="persistent",
+                end_behavior="return_to_normal",
+            )
+            for idx, item in enumerate(tree_items)
+        ]
+        if timing_track and cues:
+            timed = resolve_cues_to_events(timing_track, cues, fps=fps)
+            duration_frames = max(duration_frames, timed[-1].end_frame + 1)
+            intro_steps = [
+                RepoIntroStepV2(
+                    startFrame=ev.start_frame,
+                    endFrame=ev.end_frame,
+                    activeIndex=int(ev.target_id),
+                    caption=ev.caption,
+                )
+                for ev in timed
+            ]
+        else:
+            step_len = max(30, duration_frames // max(1, len(tree_items)))
+            intro_steps = [
+                RepoIntroStepV2(
+                    startFrame=i * step_len,
+                    endFrame=duration_frames - 1 if i == len(tree_items) - 1 else (i + 1) * step_len - 1,
+                    activeIndex=i,
+                    caption=_shorten_caption(f"{tree_items[i].path} — {tree_items[i].role}"),
+                )
+                for i in range(len(tree_items))
+            ]
+        return AnimationDirectionV2(
+            sceneId=scene.scene_id,
+            primitive="repo_intro",
+            title=scene.title,
+            subtitle=repo_url or repo_dir.name,
+            provenance="static_inference",
+            durationFrames=duration_frames,
+            evidence=ev_refs,
+            payload=RepoIntroPayload(
+                repoName=repo_dir.name,
+                tagline=scene.learning_objective or scene.title,
+                repoUrl=repo_url,
+                previewImageUrl=_github_opengraph_url(repo_url),
+                cliCommand=cli_cmd,
+                caption=_shorten_caption(scene.narration_script or scene.title),
+                treeItems=tree_items,
+                steps=intro_steps,
+            ),
+        )
 
     # 1. Contribute / CLI Setup scenes -> RepoIntroPayload with real setup & test commands
     if scene.scene_kind == "contribute":
@@ -129,34 +219,63 @@ def build_deterministic_direction(
         )
 
     # 2. Architecture / data-flow scenes -> ArchFlowPayload
-    raw_nodes = scene.visual_brief.get("nodes") or []
+    spoken_symbols = _extract_spoken_nodes(scene.narration_script)
+    raw_nodes = spoken_symbols if len(spoken_symbols) >= 3 else (scene.visual_brief.get("nodes") or [])
     if scene.scene_kind in ("architecture", "overview", "data_flow") and raw_nodes:
         nodes = [
             ArchNodeV2(
                 id=f"n{i}",
                 label=str(name)[:28],
-                subtitle=str(name)[:32],
-                kind="module",
+                subtitle="Pipeline stage" if len(spoken_symbols) >= 3 else str(name)[:32],
+                kind="cpu" if len(spoken_symbols) >= 3 else "module",
             )
             for i, name in enumerate(raw_nodes[:8])
         ]
         id_by_label = {n.label: n.id for n in nodes}
         edges: list[ArchEdgeV2] = []
-        for idx, edge in enumerate(scene.visual_brief.get("edges") or []):
-            if isinstance(edge, (list, tuple)) and len(edge) >= 2:
-                src = id_by_label.get(str(edge[0])[:28])
-                dst = id_by_label.get(str(edge[1])[:28])
-                if src and dst and src != dst:
-                    lbl = str(edge[2])[:14] if len(edge) > 2 else None
-                    edges.append(ArchEdgeV2(id=f"e{idx}", source=src, target=dst, label=lbl))
+        if len(spoken_symbols) < 3:
+            for idx, edge in enumerate(scene.visual_brief.get("edges") or []):
+                if isinstance(edge, (list, tuple)) and len(edge) >= 2:
+                    src = id_by_label.get(str(edge[0])[:28])
+                    dst = id_by_label.get(str(edge[1])[:28])
+                    if src and dst and src != dst:
+                        lbl = str(edge[2])[:14] if len(edge) > 2 else None
+                        edges.append(ArchEdgeV2(id=f"e{idx}", source=src, target=dst, label=lbl))
         if not edges and len(nodes) > 1:
             edges = [
-                ArchEdgeV2(id=f"e{i}", source=nodes[i].id, target=nodes[i + 1].id)
+                ArchEdgeV2(id=f"e{i}", source=nodes[i].id, target=nodes[i + 1].id, label="next" if len(spoken_symbols) >= 3 else None)
                 for i in range(len(nodes) - 1)
             ]
 
         cues: list[VisualCue] = []
-        if timing_track and scene.narration_script:
+        if timing_track and len(spoken_symbols) >= 3:
+            # One timed cue per spoken pipeline node so every named node lights up on cue
+            cues.append(
+                VisualCue(
+                    cue_id="cue_intro",
+                    spoken_text=(scene.narration_script.split()[0] if scene.narration_script else nodes[0].label),
+                    target_id="overview",
+                    caption=_shorten_caption(scene.narration_script.split(".")[0] + "."),
+                    action="reveal",
+                    lifecycle="persistent",
+                    end_behavior="persist",
+                )
+            )
+            for n_idx, node in enumerate(nodes):
+                edge_id = edges[min(n_idx, len(edges) - 1)].id if edges else None
+                cues.append(
+                    VisualCue(
+                        cue_id=f"cue_{node.id}",
+                        spoken_text=node.label,
+                        target_id=node.id,
+                        caption=_shorten_caption(f"{node.label} executes stage {n_idx + 1} of the pipeline."),
+                        action="highlight",
+                        lifecycle="persistent",
+                        end_behavior="return_to_normal",
+                        edge_id=edge_id,
+                    )
+                )
+        elif timing_track and scene.narration_script:
             # Split narration into clause-level cues linked to matching nodes & edges
             clauses = [c.strip() for c in re.split(r"(?<=[.!?;—])\s+", scene.narration_script) if len(c.strip()) > 12]
             for c_idx, clause in enumerate(clauses[:8]):
@@ -227,22 +346,48 @@ def build_deterministic_direction(
             payload=ArchFlowPayload(nodes=nodes, edges=edges, steps=steps),
         )
 
-    # 3. Code / concept scenes with evidence -> ExecutionTracePayload
+    # 3. Code / concept scenes with evidence -> ExecutionTracePayload (WordBoundary-synced)
     if ev_refs:
         ev = ev_refs[0]
         code = _extract_code(repo_dir, ev.file_path, ev.start_line, ev.end_line)
         code_lines = code.splitlines()
         total_lines = max(1, len(code_lines))
-        beats = scene.beats or []
-        step_count = max(1, len(beats))
-        step_len = max(30, duration_frames // step_count)
+
+        clauses = [c.strip() for c in re.split(r"(?<=[.!?;—])\s+", scene.narration_script or "") if len(c.strip()) > 12]
+        if timing_track and len(clauses) >= 2:
+            code_cues = [
+                VisualCue(
+                    cue_id=f"code_{i}",
+                    spoken_text=cl[:60],
+                    target_id=str(i),
+                    caption=_shorten_caption(cl),
+                    action="highlight",
+                    lifecycle="persistent",
+                    end_behavior="return_to_normal",
+                )
+                for i, cl in enumerate(clauses[:8])
+            ]
+            timed_code = resolve_cues_to_events(timing_track, code_cues, fps=fps)
+            duration_frames = max(duration_frames, timed_code[-1].end_frame + 1)
+            step_windows = [(ev_t.start_frame, ev_t.end_frame, ev_t.caption) for ev_t in timed_code]
+        else:
+            beats = scene.beats or []
+            step_count = max(1, len(beats))
+            step_len = max(30, duration_frames // step_count)
+            step_windows = [
+                (
+                    i * step_len,
+                    duration_frames - 1 if i == step_count - 1 else (i + 1) * step_len - 1,
+                    _shorten_caption(beats[i].text) if i < len(beats) else scene.title,
+                )
+                for i in range(step_count)
+            ]
+
+        step_count = len(step_windows)
         exec_steps: list[ExecutionStepV2] = []
-        for i in range(step_count):
-            start_f = i * step_len
-            end_f = duration_frames - 1 if i == step_count - 1 else (i + 1) * step_len - 1
+        for i, (start_f, end_f, caption) in enumerate(step_windows):
             hl_start = min(total_lines, max(1, int(i * total_lines / step_count) + 1))
             hl_end = min(total_lines, hl_start + 3)
-            caption = _shorten_caption(beats[i].text) if i < len(beats) else scene.title
             slice_text = "\n".join(code_lines[hl_start - 1 : hl_end])
             facts = _extract_code_facts(slice_text)
             exec_steps.append(
