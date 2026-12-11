@@ -50,12 +50,21 @@ def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subti
         "-i", str(audio_path),
         "-vf", vf_filter,
         *_pick_h264_encoder(),
-        "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
         "-map", "0:v:0", "-map", "1:a:0",
         "-t", f"{audio_ms / 1000.0:.3f}",
         str(output_path),
     ]
     run_ffmpeg(cmd, f"Muxed {video_path.name} + {audio_path.name}")
+
+
+def mux_and_verify_v2(video_path: Path, audio_path: Path, output_path: Path) -> list[str]:
+    """Mux a V2 scene with loudnorm and verify 1080p30 + audio streams."""
+    from src.qa.v2_qa import verify_rendered_mp4
+
+    mux_video_audio(video_path, audio_path, output_path)
+    return verify_rendered_mp4(output_path, expected_width=1920, expected_height=1080, require_audio=True)
 
 def concat_videos(input_paths: List[Path], output_path: Path) -> None:
     """Concatenate videos with smooth 0.35s FFmpeg xfade/acrossfade transitions."""
