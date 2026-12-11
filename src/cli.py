@@ -16,10 +16,12 @@ from src.audio.tts_engine import synthesize_course_audio
 from src.composer.html_companion import generate_companion_site
 from src.composer.video_composer import compose_course_video
 from src.curriculum.planner import build_course_plan
+from src.curriculum.v2_storyboarder import build_deterministic_direction
 from src.curriculum.validator import validate_course_plan
 from src.ingest.pipeline import build_knowledge_base
+from src.qa.v2_qa import audit_direction, verify_rendered_mp4
 from src.renderers.manim_engine.engine import render_all_manim_scenes
-from src.renderers.remotion_bridge import render_remotion_scene
+from src.renderers.remotion_bridge import render_remotion_scene, render_v2_direction
 
 cli = typer.Typer(help="RepoTutor: Turn GitHub repositories into animated learning courses.")
 console = Console()
@@ -31,6 +33,7 @@ async def _run_pipeline(
     max_chapters: int = 4,
     skip_vlm: bool = False,
     no_llm: bool = False,
+    v2: bool = True,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
     console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
@@ -61,18 +64,33 @@ async def _run_pipeline(
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")
     plan = await synthesize_course_audio(plan, output_dir)
 
-    # Phase 5A: Manim Conceptual & Architecture Scenes
-    console.print("[bold cyan]Phase 5A:[/bold cyan] Rendering Manim scenes...")
-    manim_scenes = [s for ch in plan.chapters for s in ch.scenes if s.renderer == "manim"]
-    if manim_scenes:
-        await render_all_manim_scenes(manim_scenes, project_out, skip_vlm=skip_vlm)
+    if v2:
+        console.print("[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes...")
+        for ch in plan.chapters:
+            for scene in ch.scenes:
+                direction = build_deterministic_direction(scene, repo_dir)
+                qa = audit_direction(direction, repo_dir=repo_dir)
+                if not qa.passed:
+                    console.print(
+                        f"  [yellow]QA notice ({scene.scene_id}):[/yellow] "
+                        f"geom={qa.geometric_errors} temp={qa.temporal_errors}"
+                    )
+                rendered = render_v2_direction(direction, project_out)
+                scene.video_path = str(rendered.relative_to(project_out))
+                console.print(f"  ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
+    else:
+        # Phase 5A: Manim Conceptual & Architecture Scenes
+        console.print("[bold cyan]Phase 5A:[/bold cyan] Rendering Manim scenes...")
+        manim_scenes = [s for ch in plan.chapters for s in ch.scenes if s.renderer == "manim"]
+        if manim_scenes:
+            await render_all_manim_scenes(manim_scenes, project_out, skip_vlm=skip_vlm)
 
-    # Phase 5B: Remotion Code-Walkthrough Scenes
-    console.print("[bold cyan]Phase 5B:[/bold cyan] Rendering Remotion code scenes...")
-    for ch in plan.chapters:
-        for scene in ch.scenes:
-            if scene.renderer == "remotion_code":
-                await render_remotion_scene(scene, repo_dir, project_out)
+        # Phase 5B: Remotion Code-Walkthrough Scenes
+        console.print("[bold cyan]Phase 5B:[/bold cyan] Rendering Remotion code scenes...")
+        for ch in plan.chapters:
+            for scene in ch.scenes:
+                if scene.renderer == "remotion_code":
+                    await render_remotion_scene(scene, repo_dir, project_out)
 
     # Persist updated plan with video_path + duration_sec
     (project_out / "course_plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
@@ -80,6 +98,11 @@ async def _run_pipeline(
     # Phase 6: Compose Final Course Video & Offline HTML Companion
     console.print("[bold cyan]Phase 6:[/bold cyan] Composing final course.mp4 & HTML companion...")
     course_mp4 = compose_course_video(plan, project_out)
+    mp4_errors = verify_rendered_mp4(course_mp4, require_audio=True)
+    if mp4_errors:
+        console.print(f"  [red]Media QA failed:[/red] {mp4_errors}")
+    else:
+        console.print("  ✓ Media QA verified: 1920x1080 + audio stream")
     # Pass repo_dir to companion site generation
     repo_dir = (
         project_out / "repo"
@@ -98,6 +121,7 @@ def generate(
     max_chapters: int = typer.Option(4, help="Maximum chapters to generate"),
     skip_vlm: bool = typer.Option(False, help="Skip VLM layout check"),
     no_llm: bool = typer.Option(False, help="Run deterministically without LLM calls"),
+    v2: bool = typer.Option(True, "--v2/--v1", help="Use V2 Remotion-first motion studio pipeline"),
 ) -> None:
     """Generate a RepoTutor course for a repository."""
     asyncio.run(
@@ -107,6 +131,7 @@ def generate(
             max_chapters=max_chapters,
             skip_vlm=skip_vlm,
             no_llm=no_llm,
+            v2=v2,
         )
     )
 

@@ -28,14 +28,18 @@ from src.curriculum.v2_schema import (
 )
 
 
-def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int) -> str:
+def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int, max_lines: int = 20, max_cols: int = 76) -> str:
     target = (repo_dir / file_path).resolve()
     if not target.is_file():
         return f"# Source unavailable: {file_path}"
     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
     s = max(1, start_line) - 1
-    e = min(len(lines), end_line)
-    return "\n".join(lines[s:e])
+    e = min(len(lines), end_line, s + max_lines)
+    clipped = [
+        (ln[: max_cols - 3] + "...") if len(ln) > max_cols else ln
+        for ln in lines[s:e]
+    ]
+    return "\n".join(clipped)
 
 
 def build_deterministic_direction(
