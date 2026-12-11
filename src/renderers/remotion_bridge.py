@@ -117,6 +117,10 @@ def run_remotion_render(
         str(output_mp4.resolve()),
         "--props",
         str(props_path.resolve()),
+        "--image-format",
+        "png",
+        "--crf",
+        "16",
         "--overwrite",
     ]
     try:

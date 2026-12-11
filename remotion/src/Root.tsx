@@ -6,6 +6,8 @@ import { CodeWalkthrough } from "./components/CodeWalkthrough";
 import { FolderTree } from "./components/FolderTree";
 import { ContributeTerminal } from "./components/ContributeTerminal";
 import { RemocnSceneRouter } from "./components/RemocnSceneRouter";
+import { DesignSystemPreview } from "./design/DesignSystemPreview";
+import { FetchRepoMilestone } from "./milestones/FetchRepoMilestone";
 
 export interface CodeBeat {
   startSec: number;
@@ -98,28 +100,46 @@ export const RepoTutorScene: React.FC<SceneProps> = (props) => {
 
 export const RemotionRoot: React.FC = () => {
   return (
-    <Composition
-      id="RepoTutorScene"
-      component={RepoTutorScene}
-      durationInFrames={300}
-      fps={30}
-      width={1920}
-      height={1080}
-      defaultProps={{
-        code: "def hello():\n    return 'RepoTutor'",
-        language: "python",
-        filePath: "src/main.py",
-        highlightLines: [1, 2],
-        title: "Code Walkthrough",
-        durationSec: 10,
-        sceneId: "demo",
-      }}
-      calculateMetadata={({ props }) => {
-        const sec = Number(props.durationSec || 10);
-        return {
-          durationInFrames: Math.max(45, Math.round(sec * 30)),
-        };
-      }}
-    />
+    <>
+      <Composition
+        id="RepoTutorScene"
+        component={RepoTutorScene}
+        durationInFrames={300}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{
+          code: "def hello():\n    return 'RepoTutor'",
+          language: "python",
+          filePath: "src/main.py",
+          highlightLines: [1, 2],
+          title: "Code Walkthrough",
+          durationSec: 10,
+          sceneId: "demo",
+        }}
+        calculateMetadata={({ props }) => {
+          const sec = Number(props.durationSec || 10);
+          return {
+            durationInFrames: Math.max(45, Math.round(sec * 30)),
+          };
+        }}
+      />
+      <Composition
+        id="DesignSystemPreview"
+        component={DesignSystemPreview}
+        durationInFrames={30}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="FetchRepoMilestone"
+        component={FetchRepoMilestone}
+        durationInFrames={450}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+    </>
   );
 };

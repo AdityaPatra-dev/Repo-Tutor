@@ -21,16 +21,18 @@ def run_ffmpeg(cmd: List[str], description: str = "") -> None:
         raise
 
 def _pick_h264_encoder() -> list[str]:
-    """Use libx264 if available, otherwise fall back to libopenh264 (e.g., Fedora ffmpeg)."""
+    """Use libx264 High CRF 16 if available, else SVT-AV1 CRF 20, else libopenh264."""
     try:
         out = subprocess.run(["ffmpeg", "-encoders"], capture_output=True, text=True, check=True).stdout
         if "libx264" in out:
-            return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+            return ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+        if "libsvtav1" in out:
+            return ["-c:v", "libsvtav1", "-crf", "20", "-preset", "8", "-pix_fmt", "yuv420p"]
         if "libopenh264" in out:
-            return ["-c:v", "libopenh264", "-b:v", "6M"]
+            return ["-c:v", "libopenh264", "-b:v", "8M"]
     except Exception:
         pass
-    return ["-c:v", "mpeg4", "-q:v", "5"]
+    return ["-c:v", "mpeg4", "-q:v", "4"]
 
 
 def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subtitle_path: Path = None) -> None:
