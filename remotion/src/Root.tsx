@@ -8,6 +8,9 @@ import { ContributeTerminal } from "./components/ContributeTerminal";
 import { RemocnSceneRouter } from "./components/RemocnSceneRouter";
 import { DesignSystemPreview } from "./design/DesignSystemPreview";
 import { FetchRepoMilestone } from "./milestones/FetchRepoMilestone";
+import { PocketFlowArchDemo } from "./milestones/PocketFlowArchDemo";
+import { MagicCodeDemo } from "./milestones/MagicCodeDemo";
+import { SequenceDemo, MemoryDemo, RepoIntroDemo } from "./milestones/RemainingPrimitivesDemo";
 
 export interface CodeBeat {
   startSec: number;
@@ -136,6 +139,46 @@ export const RemotionRoot: React.FC = () => {
         id="FetchRepoMilestone"
         component={FetchRepoMilestone}
         durationInFrames={450}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="PocketFlowArchDemo"
+        component={PocketFlowArchDemo}
+        durationInFrames={450}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="MagicCodeDemo"
+        component={MagicCodeDemo}
+        durationInFrames={360}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="SequenceDemo"
+        component={SequenceDemo}
+        durationInFrames={300}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="MemoryDemo"
+        component={MemoryDemo}
+        durationInFrames={240}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="RepoIntroDemo"
+        component={RepoIntroDemo}
+        durationInFrames={150}
         fps={30}
         width={1920}
         height={1080}
