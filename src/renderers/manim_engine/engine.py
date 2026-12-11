@@ -58,12 +58,21 @@ class TeachingScene(Scene):
         return VGroup(bg, inner)
 
     def connect_nodes(self, src, dst, color=YELLOW_C):
-        return Arrow(src.get_edge_center(RIGHT if dst.get_x() > src.get_x() + 0.5 else DOWN),
-                     dst.get_edge_center(LEFT if dst.get_x() > src.get_x() + 0.5 else UP),
-                     buff=0.12, color=color, stroke_width=2.5, max_tip_length_to_length_ratio=0.18)
+        if src.get_bottom()[1] > dst.get_top()[1] + 0.25:
+            start_pt, end_pt = src.get_bottom(), dst.get_top()
+        elif dst.get_bottom()[1] > src.get_top()[1] + 0.25:
+            start_pt, end_pt = src.get_top(), dst.get_bottom()
+        elif dst.get_x() >= src.get_x():
+            start_pt, end_pt = src.get_right(), dst.get_left()
+        else:
+            start_pt, end_pt = src.get_left(), dst.get_right()
+        return Arrow(start_pt, end_pt, buff=0.14, color=color, stroke_width=2.5, max_tip_length_to_length_ratio=0.16)
 
     def set_caption(self, text):
-        short_sub = (text[:78] + "...") if len(text) > 81 else text
+        if len(text) > 78:
+            short_sub = text[:75].rsplit(" ", 1)[0] + "..."
+        else:
+            short_sub = text
         new_cap = Text(short_sub, font_size=20, color=GRAY_B).to_edge(DOWN, buff=0.3)
         if self.caption is not None:
             self.play(Transform(self.caption, new_cap), run_time=0.4)

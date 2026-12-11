@@ -85,6 +85,8 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
         "filePath": file_path or "README.md",
         "iconUri": resolve_icon_data_uri(language or file_path, default="code"),
         "remocnPreset": preset,
+        "flowNodes": scene.visual_brief.get("nodes", []),
+        "flowEdges": scene.visual_brief.get("edges", []),
         "highlightLines": highlight_lines,
         "beats": beats_payload,
         "title": scene.title,

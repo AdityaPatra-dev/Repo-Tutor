@@ -27,7 +27,7 @@ def _pick_h264_encoder() -> list[str]:
         if "libx264" in out:
             return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
         if "libopenh264" in out:
-            return ["-c:v", "libopenh264", "-b:v", "2M"]
+            return ["-c:v", "libopenh264", "-b:v", "6M"]
     except Exception:
         pass
     return ["-c:v", "mpeg4", "-q:v", "5"]

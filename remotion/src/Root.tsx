@@ -20,6 +20,8 @@ export interface SceneProps {
   filePath?: string;
   iconUri?: string;
   remocnPreset?: string;
+  flowNodes?: string[];
+  flowEdges?: [string, string, string][];
   highlightLines?: number[];
   beats?: CodeBeat[];
   title?: string;
@@ -41,6 +43,8 @@ export const RepoTutorScene: React.FC<SceneProps> = (props) => {
         title={props.title}
         code={props.code}
         filePath={props.filePath}
+        flowNodes={props.flowNodes}
+        flowEdges={props.flowEdges}
         beats={props.beats || []}
       />
     );

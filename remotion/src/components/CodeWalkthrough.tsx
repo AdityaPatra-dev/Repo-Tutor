@@ -297,8 +297,11 @@ export const CodeWalkthrough: React.FC<CodeWalkthroughProps> = ({
             borderLeft: "6px solid #58a6ff",
             borderRadius: 12,
             fontFamily: "system-ui, -apple-system, sans-serif",
-            fontSize: 23,
+            fontSize: 22,
             lineHeight: 1.45,
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "2px 7px",
           }}
         >
           {captionWords.map((w, wIdx) => (
@@ -307,7 +310,6 @@ export const CodeWalkthrough: React.FC<CodeWalkthroughProps> = ({
               style={{
                 color: wIdx === activeWordIdx ? "#ffd43b" : wIdx < activeWordIdx ? "#ffffff" : "#8b949e",
                 fontWeight: wIdx === activeWordIdx ? 700 : 400,
-                marginRight: 7,
               }}
             >
               {w}
