@@ -13,6 +13,7 @@ import typer
 from rich.console import Console
 
 from src.audio.tts_engine import synthesize_course_audio
+from src.audio.word_sync import SceneTimingTrack, WordTiming, synthesize_with_word_timings
 from src.composer.html_companion import generate_companion_site
 from src.composer.video_composer import compose_course_video
 from src.curriculum.planner import build_course_plan
@@ -64,11 +65,36 @@ async def _run_pipeline(
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")
     plan = await synthesize_course_audio(plan, output_dir)
 
+    timing_tracks: dict[str, SceneTimingTrack] = {}
+    if v2:
+        console.print("[bold cyan]Phase 4B (V2):[/bold cyan] Capturing WordBoundary frame timings...")
+        audio_dir = project_out / "audio"
+        for ch in plan.chapters:
+            for scene in ch.scenes:
+                if not scene.audio_path:
+                    continue
+                mp3_path = project_out / scene.audio_path
+                timings_path = audio_dir / f"{scene.scene_id}_timings.json"
+                try:
+                    track = await synthesize_with_word_timings(
+                        scene.narration_script,
+                        mp3_path,
+                        timings_path,
+                    )
+                    timing_tracks[scene.scene_id] = track
+                    console.print(f"  ✓ {scene.scene_id}: {len(track.words)} word boundaries ({track.duration_ms}ms)")
+                except Exception as exc:
+                    console.print(f"  [yellow]WordBoundary fallback ({scene.scene_id}):[/yellow] {exc}")
+
     if v2:
         console.print("[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes...")
         for ch in plan.chapters:
             for scene in ch.scenes:
-                direction = build_deterministic_direction(scene, repo_dir)
+                direction = build_deterministic_direction(
+                    scene,
+                    repo_dir,
+                    timing_track=timing_tracks.get(scene.scene_id),
+                )
                 qa = audit_direction(direction, repo_dir=repo_dir)
                 if not qa.passed:
                     console.print(
