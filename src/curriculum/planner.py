@@ -42,13 +42,23 @@ def _read_lines(repo_dir: Path, rel_path: str, start: int, end: int) -> str:
 
 
 def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) -> list[ChapterPlan]:
-    """Insert a 60-90s Manim primer before the first chapter if non-base frameworks are used."""
-    frameworks = [t for t in kb.tech_stack if t not in BASE_LANGUAGES]
+    """Insert a primer before the first chapter only for frameworks evidenced in repo files."""
+    file_paths_lower = [f.path.lower() for f in kb.files]
+    has_docker = any("dockerfile" in p or "docker-compose" in p for p in file_paths_lower)
+    frameworks = [
+        t for t in kb.tech_stack
+        if t not in BASE_LANGUAGES and (t.lower() != "docker" or has_docker)
+    ]
     if not frameworks or not chapters:
         return chapters
 
     primer_techs = frameworks[:3]
     tech_list = ", ".join(primer_techs)
+    ev = (
+        [EvidenceRef(file_path=kb.entry_points[0], start_line=1, end_line=20)]
+        if kb.entry_points
+        else []
+    )
     primer_scene = SceneSpec(
         scene_id="ch01_s00_prereq",
         chapter_id=chapters[0].chapter_id,
@@ -60,7 +70,7 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
             f"Before we dive into {kb.project_name}'s source files, let's build quick mental models for "
             f"{tech_list}. We only need the specific pieces this repository actually uses—not the entire ecosystem."
         ),
-        evidence=[],
+        evidence=ev,
         visual_brief={
             "style": "zacharyllm_manim",
             "concepts": primer_techs,
@@ -422,13 +432,15 @@ async def _enrich_with_llm(plan: CoursePlan, kb: RepoKnowledgeBase, repo_dir: Pa
                 code = _read_lines(repo_dir, ev.file_path, ev.start_line, ev.end_line)
                 if code:
                     snippets.append(f"# {ev.file_path}:{ev.start_line}-{ev.end_line}\n{code}")
+            if not snippets:
+                continue
 
             prompt = (
                 f"Project: {kb.project_name} (stack: {', '.join(kb.tech_stack)})\n"
                 f"Chapter: {ch.title}\n"
                 f"Scene: {scene.title} (renderer: {scene.renderer})\n"
                 f"Objective: {scene.learning_objective}\n"
-                f"Code Evidence:\n" + ("\n\n".join(snippets) if snippets else "(conceptual overview)") + "\n\n"
+                f"Code Evidence:\n" + "\n\n".join(snippets) + "\n\n"
                 "Write a crisp, engaging 3-4 sentence spoken narration script in ZacharyLLM style "
                 "(intuition first, plain English, grounded strictly in the code shown). "
                 "Return ONLY the spoken narration text, no markdown or headings."
@@ -436,7 +448,12 @@ async def _enrich_with_llm(plan: CoursePlan, kb: RepoKnowledgeBase, repo_dir: Pa
             try:
                 text = await simple_prompt(prompt, system=TEACHING_SYSTEM_PROMPT, temperature=0.4)
                 cleaned = re.sub(r"\s+", " ", text).strip()
-                if len(cleaned) > 30:
+                lowered = cleaned.lower()
+                is_refusal = any(
+                    marker in lowered
+                    for marker in ("i'm sorry", "i’m sorry", "without seeing", "cannot craft", "can't craft", "can’t craft")
+                )
+                if len(cleaned) > 30 and not is_refusal:
                     scene.narration_script = cleaned
             except Exception:
                 # Keep deterministic narration on any API error/timeout

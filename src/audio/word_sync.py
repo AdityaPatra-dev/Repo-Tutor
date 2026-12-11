@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Optional, List, AsyncGenerator
+from typing import Any, Literal, Optional, List, AsyncGenerator
 
 from pydantic import BaseModel, Field, model_validator
 from edge_tts import Communicate
@@ -89,20 +89,27 @@ async def synthesize_with_word_timings(
     Returns:
         SceneTimingTrack containing all word timing information
     """
-    communicate = Communicate(text, voice)
+    try:
+        communicate = Communicate(text, voice, boundary="WordBoundary")
+    except TypeError:
+        communicate = Communicate(text, voice)
     word_timings: List[WordTiming] = []
-    start_time_ms = 0
+    audio_chunks: List[bytes] = []
 
-    async for word_boundary in communicate.stream():
-        if isinstance(word_boundary, dict) and word_boundary.get('type') == 'WordBoundary':
+    async for chunk in communicate.stream():
+        if not isinstance(chunk, dict):
+            continue
+        if chunk.get('type') == 'audio' and chunk.get('data'):
+            audio_chunks.append(chunk['data'])
+        elif chunk.get('type') == 'WordBoundary':
             # WordBoundary provides offset and duration in 100-nanosecond ticks (10_000 ticks = 1 ms)
-            offset_10k = int(word_boundary.get('offset', 0))
-            duration_10k = int(word_boundary.get('duration', 0))
+            offset_10k = int(chunk.get('offset', 0))
+            duration_10k = int(chunk.get('duration', 0))
 
             # Convert to milliseconds
             start_ms = math.floor(offset_10k / 10_000)
             end_ms = math.floor((offset_10k + duration_10k) / 10_000)
-            word_text = str(word_boundary.get('text', ''))
+            word_text = str(chunk.get('text', ''))
 
             # Clean up word text - remove punctuation, normalize whitespace
             word_text = ' '.join(word_text.split())
@@ -125,8 +132,12 @@ async def synthesize_with_word_timings(
         words=word_timings,
     )
 
-    # Save audio file
-    await communicate.save(output_mp3)
+    # Write captured audio bytes in a single stream pass (fall back to .save() for mocks)
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+    if audio_chunks:
+        output_mp3.write_bytes(b"".join(audio_chunks))
+    else:
+        await communicate.save(output_mp3)
 
     # Save timing data (excluding computed fields)
     timing_data = {
@@ -165,6 +176,135 @@ def resolve_word_trigger_frame(
     for word in track.words:
         word_clean = ' '.join(word.word.split()).lower()
         word_stripped = ''.join(ch for ch in word_clean if ch.isalnum() or ch.isspace())
+        if word_stripped == trigger_word_stripped or trigger_word_stripped in word_stripped.split():
+            count += 1
+            if count == occurrence:
+                return word.start_frame
+    return None
+
+
+class VisualCue(BaseModel):
+    """Semantic visual cue linking a spoken phrase to a target visual object and lifecycle."""
+    cue_id: str
+    spoken_text: str
+    target_id: str
+    caption: str
+    action: Literal["reveal", "highlight", "send_packet", "callout"] = "highlight"
+    lifecycle: Literal["persistent", "temporary"] = "persistent"
+    end_behavior: Literal["persist", "return_to_normal", "exit"] = "return_to_normal"
+    edge_id: Optional[str] = None
+
+
+class TimedVisualEvent(BaseModel):
+    """Resolved frame-accurate visual event derived from VisualCue + SceneTimingTrack."""
+    cue_id: str
+    target_id: str
+    caption: str
+    action: Literal["reveal", "highlight", "send_packet", "callout"]
+    lifecycle: Literal["persistent", "temporary"]
+    end_behavior: Literal["persist", "return_to_normal", "exit"]
+    start_ms: int
+    end_ms: int
+    start_frame: int
+    end_frame: int
+    edge_id: Optional[str] = None
+
+
+def _clean_tokens(text: str) -> list[str]:
+    cleaned = "".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in text)
+    return [t for t in cleaned.split() if t]
+
+
+def resolve_cues_to_events(
+    track: SceneTimingTrack,
+    cues: list[VisualCue],
+    fps: int = 30,
+) -> list[TimedVisualEvent]:
+    """Resolve semantic VisualCues against WordBoundary timings into TimedVisualEvents."""
+    if not cues:
+        return []
+
+    total_ms = max(1000, track.duration_ms or (track.words[-1].end_ms if track.words else 1000))
+    total_frames = max(30, ms_to_frame(total_ms, fps))
+    words = track.words
+
+    events: list[TimedVisualEvent] = []
+    cursor_idx = 0
+
+    for i, cue in enumerate(cues):
+        tokens = _clean_tokens(cue.spoken_text)
+        matched_start_ms: Optional[int] = None
+        matched_end_ms: Optional[int] = None
+
+        if words and tokens:
+            anchor = tokens[0]
+            for idx in range(cursor_idx, len(words)):
+                w_toks = _clean_tokens(words[idx].word)
+                if anchor in w_toks or any(t in w_toks for t in tokens[:2]):
+                    matched_start_ms = words[idx].start_ms
+                    end_idx = min(len(words) - 1, idx + max(1, len(tokens) - 1))
+                    matched_end_ms = words[end_idx].end_ms
+                    cursor_idx = idx + 1
+                    break
+
+        if matched_start_ms is None:
+            # Even fallback if spoken_text wasn't matched in WordBoundary
+            slice_ms = total_ms // len(cues)
+            matched_start_ms = i * slice_ms
+            matched_end_ms = total_ms if i == len(cues) - 1 else (i + 1) * slice_ms
+
+        start_f = ms_to_frame(matched_start_ms, fps)
+        end_f = max(start_f + 30, ms_to_frame(matched_end_ms, fps))
+        if end_f >= total_frames:
+            end_f = total_frames - 1
+            start_f = min(start_f, max(0, end_f - 30))
+
+        events.append(
+            TimedVisualEvent(
+                cue_id=cue.cue_id,
+                target_id=cue.target_id,
+                caption=cue.caption,
+                action=cue.action,
+                lifecycle=cue.lifecycle,
+                end_behavior=cue.end_behavior,
+                start_ms=matched_start_ms,
+                end_ms=matched_end_ms,
+                start_frame=start_f,
+                end_frame=end_f,
+                edge_id=cue.edge_id,
+            )
+        )
+
+    # Ensure contiguous coverage across [0, total_frames - 1]
+    events[0].start_frame = 0
+    for a, b in zip(events, events[1:]):
+        if b.start_frame <= a.start_frame + 15:
+            b.start_frame = min(total_frames - 2, a.start_frame + 30)
+        a.end_frame = b.start_frame - 1
+    events[-1].end_frame = total_frames - 1
+    return events
+
+
+def format_timeline_report(track: SceneTimingTrack, events: list[TimedVisualEvent]) -> str:
+    """Format a human-readable Timeline Report for debugging audio-visual sync."""
+    lines = [
+        f"Timeline Report: {track.scene_id} ({track.duration_ms}ms, {track.total_frames}f @ {track.fps}fps)",
+        "-" * 78,
+    ]
+    for ev in events:
+        lines.append(
+            f"  [{ev.start_ms:5d}-{ev.end_ms:5d}ms | f{ev.start_frame:04d}-f{ev.end_frame:04d}] "
+            f"{ev.cue_id:<18} target={ev.target_id:<18} {ev.action} ({ev.lifecycle}/{ev.end_behavior})"
+        )
+    return "\n".join(lines)
+
+    trigger_word_clean = ' '.join(trigger_word.split()).lower()
+    trigger_word_stripped = ''.join(ch for ch in trigger_word_clean if ch.isalnum() or ch.isspace())
+
+    count = 0
+    for word in track.words:
+        word_clean = ' '.join(word.word.split()).lower()
+        word_stripped = ''.join(ch for ch in word_clean if ch.isalnum() or ch.isspace())
 
         if word_stripped == trigger_word_stripped or trigger_word_stripped in word_stripped.split():
             count += 1
@@ -172,3 +312,119 @@ def resolve_word_trigger_frame(
                 return word.start_frame
 
     return None
+
+
+class VisualCue(BaseModel):
+    """Semantic visual cue linking a spoken phrase to a target visual object and lifecycle."""
+    cue_id: str
+    spoken_text: str
+    target_id: str
+    caption: str
+    action: Literal["reveal", "highlight", "send_packet", "callout"] = "highlight"
+    lifecycle: Literal["persistent", "temporary"] = "persistent"
+    end_behavior: Literal["persist", "return_to_normal", "exit"] = "return_to_normal"
+    edge_id: Optional[str] = None
+
+
+class TimedVisualEvent(BaseModel):
+    """Resolved frame-accurate visual event derived from VisualCue + SceneTimingTrack."""
+    cue_id: str
+    target_id: str
+    caption: str
+    action: Literal["reveal", "highlight", "send_packet", "callout"]
+    lifecycle: Literal["persistent", "temporary"]
+    end_behavior: Literal["persist", "return_to_normal", "exit"]
+    start_ms: int
+    end_ms: int
+    start_frame: int
+    end_frame: int
+    edge_id: Optional[str] = None
+
+
+def _clean_tokens(text: str) -> list[str]:
+    cleaned = "".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in text)
+    return [t for t in cleaned.split() if t]
+
+
+def resolve_cues_to_events(
+    track: SceneTimingTrack,
+    cues: list[VisualCue],
+    fps: int = 30,
+) -> list[TimedVisualEvent]:
+    """Resolve semantic VisualCues against WordBoundary timings into TimedVisualEvents."""
+    if not cues:
+        return []
+
+    total_ms = max(1000, track.duration_ms or (track.words[-1].end_ms if track.words else 1000))
+    total_frames = max(30, ms_to_frame(total_ms, fps))
+    words = track.words
+
+    events: list[TimedVisualEvent] = []
+    cursor_idx = 0
+
+    for i, cue in enumerate(cues):
+        tokens = _clean_tokens(cue.spoken_text)
+        matched_start_ms: Optional[int] = None
+        matched_end_ms: Optional[int] = None
+
+        if words and tokens:
+            anchor = tokens[0]
+            for idx in range(cursor_idx, len(words)):
+                w_toks = _clean_tokens(words[idx].word)
+                if anchor in w_toks or any(t in w_toks for t in tokens[:2]):
+                    matched_start_ms = words[idx].start_ms
+                    end_idx = min(len(words) - 1, idx + max(1, len(tokens) - 1))
+                    matched_end_ms = words[end_idx].end_ms
+                    cursor_idx = idx + 1
+                    break
+
+        if matched_start_ms is None:
+            # Even fallback if spoken_text wasn't matched in WordBoundary
+            slice_ms = total_ms // len(cues)
+            matched_start_ms = i * slice_ms
+            matched_end_ms = total_ms if i == len(cues) - 1 else (i + 1) * slice_ms
+
+        start_f = ms_to_frame(matched_start_ms, fps)
+        end_f = max(start_f + 30, ms_to_frame(matched_end_ms, fps))
+        if end_f >= total_frames:
+            end_f = total_frames - 1
+            start_f = min(start_f, max(0, end_f - 30))
+
+        events.append(
+            TimedVisualEvent(
+                cue_id=cue.cue_id,
+                target_id=cue.target_id,
+                caption=cue.caption,
+                action=cue.action,
+                lifecycle=cue.lifecycle,
+                end_behavior=cue.end_behavior,
+                start_ms=matched_start_ms,
+                end_ms=matched_end_ms,
+                start_frame=start_f,
+                end_frame=end_f,
+                edge_id=cue.edge_id,
+            )
+        )
+
+    # Ensure contiguous coverage across [0, total_frames - 1]
+    events[0].start_frame = 0
+    for a, b in zip(events, events[1:]):
+        if b.start_frame <= a.start_frame + 15:
+            b.start_frame = min(total_frames - 2, a.start_frame + 30)
+        a.end_frame = b.start_frame - 1
+    events[-1].end_frame = total_frames - 1
+    return events
+
+
+def format_timeline_report(track: SceneTimingTrack, events: list[TimedVisualEvent]) -> str:
+    """Format a human-readable Timeline Report for debugging audio-visual sync."""
+    lines = [
+        f"Timeline Report: {track.scene_id} ({track.duration_ms}ms, {track.total_frames}f @ {track.fps}fps)",
+        "-" * 78,
+    ]
+    for ev in events:
+        lines.append(
+            f"  [{ev.start_ms:5d}-{ev.end_ms:5d}ms | f{ev.start_frame:04d}-f{ev.end_frame:04d}] "
+            f"{ev.cue_id:<18} target={ev.target_id:<18} {ev.action} ({ev.lifecycle}/{ev.end_behavior})"
+        )
+    return "\n".join(lines)

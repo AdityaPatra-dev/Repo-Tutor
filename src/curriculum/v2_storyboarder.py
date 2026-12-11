@@ -8,9 +8,11 @@ AnimationDirectionV2 JSON contract for the 6 Remotion primitives.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
+from src.audio.word_sync import SceneTimingTrack, VisualCue, resolve_cues_to_events
 from src.config import SceneSpec
 from src.curriculum.v2_schema import (
     AnimationDirectionV2,
@@ -42,10 +44,40 @@ def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int
     return "\n".join(clipped)
 
 
+def _extract_code_facts(code_slice: str) -> list[StateEntryV2]:
+    """Extract real static symbol/assignment facts from a code slice for display."""
+    facts: list[StateEntryV2] = []
+    for ln in code_slice.splitlines():
+        stripped = ln.strip()
+        m_def = re.match(r"^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)", stripped)
+        if m_def:
+            params = m_def.group(2).strip() or "()"
+            facts.append(StateEntryV2(key=f"def {m_def.group(1)}", value=params[:32], status="read"))
+            continue
+        m_cls = re.match(r"^class\s+([A-Za-z_]\w*)", stripped)
+        if m_cls:
+            facts.append(StateEntryV2(key="class", value=m_cls.group(1), status="read"))
+            continue
+        m_assign = re.match(r"^([A-Za-z_]\w*(?:\[[^\]]+\])?)\s*=\s*(.+)$", stripped)
+        if m_assign and not stripped.startswith(("if ", "elif ", "return ")):
+            facts.append(
+                StateEntryV2(key=m_assign.group(1)[:22], value=m_assign.group(2)[:30], status="added")
+            )
+    return facts[:4]
+
+
+def _shorten_caption(text: str, limit: int = 165) -> str:
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rsplit(" ", 1)[0] + "..."
+
+
 def build_deterministic_direction(
     scene: SceneSpec,
     repo_dir: Path,
     fps: int = 30,
+    timing_track: Optional[SceneTimingTrack] = None,
 ) -> AnimationDirectionV2:
     """
     Build a guaranteed-valid AnimationDirectionV2 from a SceneSpec and repo_dir
@@ -62,7 +94,41 @@ def build_deterministic_direction(
         for e in (scene.evidence or [])
     ]
 
-    # 1. Architecture / data-flow scenes -> ArchFlowPayload
+    # 1. Contribute / CLI Setup scenes -> RepoIntroPayload with real setup & test commands
+    if scene.scene_kind == "contribute":
+        setup_cmds = scene.visual_brief.get("setup_commands") or []
+        test_cmds = scene.visual_brief.get("test_commands") or []
+        cli_cmd = setup_cmds[0] if setup_cmds else (test_cmds[0] if test_cmds else f"cd {repo_dir.name}")
+        tree_items = [
+            RepoTreeItemV2(path=cmd, role="Setup command", kind="terminal", highlight=True)
+            for cmd in setup_cmds[:2]
+        ] + [
+            RepoTreeItemV2(path=cmd, role="Verify changes", kind="terminal", highlight=False)
+            for cmd in test_cmds[:2]
+        ] + [
+            RepoTreeItemV2(path=ev.file_path, role="First file to explore", kind="file", highlight=False)
+            for ev in ev_refs[:2]
+        ]
+        if not tree_items:
+            tree_items = [RepoTreeItemV2(path="README.md", role="Project entry", kind="file", highlight=True)]
+        return AnimationDirectionV2(
+            sceneId=scene.scene_id,
+            primitive="repo_intro",
+            title=scene.title,
+            subtitle=f"{repo_dir.name} · Quickstart",
+            provenance="static_inference",
+            durationFrames=duration_frames,
+            evidence=ev_refs,
+            payload=RepoIntroPayload(
+                repoName=repo_dir.name,
+                tagline=scene.learning_objective or scene.title,
+                cliCommand=cli_cmd,
+                caption=(scene.narration_script[:160] + "...") if len(scene.narration_script) > 163 else (scene.narration_script or scene.title),
+                treeItems=tree_items[:6],
+            ),
+        )
+
+    # 2. Architecture / data-flow scenes -> ArchFlowPayload
     raw_nodes = scene.visual_brief.get("nodes") or []
     if scene.scene_kind in ("architecture", "overview", "data_flow") and raw_nodes:
         nodes = [
@@ -89,24 +155,66 @@ def build_deterministic_direction(
                 for i in range(len(nodes) - 1)
             ]
 
-        step_count = max(1, len(scene.beats or []))
-        step_len = max(30, duration_frames // step_count)
-        steps: list[ArchStepV2] = []
-        for i in range(step_count):
-            start_f = i * step_len
-            end_f = duration_frames - 1 if i == step_count - 1 else (i + 1) * step_len - 1
-            caption = scene.beats[i].text if scene.beats and i < len(scene.beats) else scene.title
-            focus_node = nodes[min(i, len(nodes) - 1)].id
-            steps.append(
-                ArchStepV2(
-                    startFrame=start_f,
-                    endFrame=end_f,
-                    caption=caption,
-                    activeNodes=[focus_node],
-                    activeEdges=[edges[min(i, len(edges) - 1)].id] if edges else [],
-                    cameraFocus="overview" if i == 0 or i == step_count - 1 else focus_node,
+        cues: list[VisualCue] = []
+        if timing_track and scene.narration_script:
+            # Split narration into clause-level cues linked to matching nodes & edges
+            clauses = [c.strip() for c in re.split(r"(?<=[.!?;—])\s+", scene.narration_script) if len(c.strip()) > 12]
+            for c_idx, clause in enumerate(clauses[:8]):
+                lowered = clause.lower()
+                matched_node = next(
+                    (n.id for n in nodes if n.label.lower().replace(".py", "") in lowered),
+                    nodes[min(c_idx, len(nodes) - 1)].id,
                 )
-            )
+                matched_edge = next(
+                    (e.id for e in edges if e.target == matched_node or e.source == matched_node),
+                    edges[min(c_idx, len(edges) - 1)].id if edges else None,
+                )
+                cues.append(
+                    VisualCue(
+                        cue_id=f"cue_{c_idx}",
+                        spoken_text=clause[:60],
+                        target_id="overview" if c_idx == 0 else matched_node,
+                        caption=_shorten_caption(clause),
+                        action="highlight",
+                        lifecycle="persistent",
+                        end_behavior="return_to_normal",
+                        edge_id=matched_edge,
+                    )
+                )
+
+        if cues and timing_track:
+            timed_events = resolve_cues_to_events(timing_track, cues, fps=fps)
+            steps = [
+                ArchStepV2(
+                    startFrame=ev.start_frame,
+                    endFrame=ev.end_frame,
+                    caption=ev.caption,
+                    activeNodes=[] if ev.target_id == "overview" else [ev.target_id],
+                    activeEdges=[ev.edge_id] if ev.edge_id else [],
+                    cameraFocus=ev.target_id,
+                )
+                for ev in timed_events
+            ]
+            duration_frames = max(duration_frames, timed_events[-1].end_frame + 1)
+        else:
+            step_count = max(1, len(scene.beats or []))
+            step_len = max(30, duration_frames // step_count)
+            steps = []
+            for i in range(step_count):
+                start_f = i * step_len
+                end_f = duration_frames - 1 if i == step_count - 1 else (i + 1) * step_len - 1
+                caption = _shorten_caption(scene.beats[i].text) if scene.beats and i < len(scene.beats) else scene.title
+                focus_node = nodes[min(i, len(nodes) - 1)].id
+                steps.append(
+                    ArchStepV2(
+                        startFrame=start_f,
+                        endFrame=end_f,
+                        caption=caption,
+                        activeNodes=[focus_node],
+                        activeEdges=[edges[min(i, len(edges) - 1)].id] if edges else [],
+                        cameraFocus="overview" if i == 0 or i == step_count - 1 else focus_node,
+                    )
+                )
 
         return AnimationDirectionV2(
             sceneId=scene.scene_id,
@@ -119,11 +227,12 @@ def build_deterministic_direction(
             payload=ArchFlowPayload(nodes=nodes, edges=edges, steps=steps),
         )
 
-    # 2. Code / concept scenes with evidence -> ExecutionTracePayload
+    # 3. Code / concept scenes with evidence -> ExecutionTracePayload
     if ev_refs:
         ev = ev_refs[0]
         code = _extract_code(repo_dir, ev.file_path, ev.start_line, ev.end_line)
-        total_lines = max(1, len(code.splitlines()))
+        code_lines = code.splitlines()
+        total_lines = max(1, len(code_lines))
         beats = scene.beats or []
         step_count = max(1, len(beats))
         step_len = max(30, duration_frames // step_count)
@@ -133,7 +242,9 @@ def build_deterministic_direction(
             end_f = duration_frames - 1 if i == step_count - 1 else (i + 1) * step_len - 1
             hl_start = min(total_lines, max(1, int(i * total_lines / step_count) + 1))
             hl_end = min(total_lines, hl_start + 3)
-            caption = beats[i].text if i < len(beats) else scene.title
+            caption = _shorten_caption(beats[i].text) if i < len(beats) else scene.title
+            slice_text = "\n".join(code_lines[hl_start - 1 : hl_end])
+            facts = _extract_code_facts(slice_text)
             exec_steps.append(
                 ExecutionStepV2(
                     startFrame=start_f,
@@ -141,14 +252,12 @@ def build_deterministic_direction(
                     highlightLines=list(range(hl_start, hl_end + 1)),
                     caption=caption,
                     focusTarget="code" if i % 2 == 1 else "overview",
-                    edgeLabel=f"step {i + 1}",
-                    inputEntries=[StateEntryV2(key="source", value=ev.file_path, status="read")],
-                    outputEntries=[
-                        StateEntryV2(
-                            key="lines",
-                            value=f"{ev.start_line + hl_start - 1}-{ev.start_line + hl_end - 1}",
-                            status="added",
-                        )
+                    edgeLabel=f"lines {ev.start_line + hl_start - 1}-{ev.start_line + hl_end - 1}",
+                    inputEntries=[
+                        StateEntryV2(key="symbol", value=ev.symbol or ev.file_path, status="read"),
+                    ],
+                    outputEntries=facts or [
+                        StateEntryV2(key="focus", value=f"{ev.file_path}:{ev.start_line + hl_start - 1}", status="added")
                     ],
                 )
             )
