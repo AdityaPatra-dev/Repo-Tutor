@@ -54,6 +54,7 @@ class RepoTreeItemV2(BaseModel):
     path: str
     role: str
     kind: AssetKind = "file"
+    depth: int = Field(default=0, ge=0, le=3)
     highlight: bool = False
 
 
@@ -71,7 +72,7 @@ class RepoIntroPayload(BaseModel):
     previewImageUrl: Optional[str] = None
     cliCommand: str
     caption: str
-    treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=10)
+    treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=16)
     steps: list[RepoIntroStepV2] = Field(default_factory=list)
 
 

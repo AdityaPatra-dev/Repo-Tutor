@@ -16,6 +16,7 @@ export interface RepoTreeItem {
   path: string;
   role: string;
   kind?: AssetKind;
+  depth?: number;
   highlight?: boolean;
 }
 
@@ -164,58 +165,83 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
           </div>
         </div>
 
-        {/* Right: Annotated Repository Tree ("Which file is where") */}
+        {/* Right: Nested Repository Tree ("What is inside what") */}
         <div
           style={{
             backgroundColor: COLORS.surface,
             border: `1px solid ${COLORS.border}`,
             borderRadius: RADII.lg,
-            padding: SPACING.lg,
+            padding: "20px 24px",
             boxShadow: SHADOWS.card,
             display: "flex",
             flexDirection: "column",
-            gap: 10,
+            gap: 6,
+            maxHeight: 680,
+            overflow: "hidden",
           }}
         >
           <div style={{ ...TYPE_SCALE.badge, color: COLORS.input, fontFamily: FONT_FAMILY.mono, marginBottom: 4 }}>
-            REPOSITORY STRUCTURE & ENTRY POINTS
+            REPOSITORY TREE & CONTENTS
           </div>
           {treeItems.map((item, idx) => {
+            const depth = item.depth ?? 0;
             const itemSpring = spring({
-              frame: Math.max(0, frame - 8 - idx * 8),
+              frame: Math.max(0, frame - 6 - idx * 5),
               fps,
               config: SPRING_PRESETS.snappy,
             });
             const isActive = activeTreeIdx === -1 ? Boolean(item.highlight) : activeTreeIdx === idx;
-            const dimmed = activeTreeIdx !== -1 && !isActive;
+            const dimmed = activeTreeIdx !== -1 && !isActive && depth === 0;
 
             return (
               <div
-                key={item.path}
+                key={`${idx}-${item.path}`}
                 style={{
-                  backgroundColor: isActive ? COLORS.surfaceElevated : COLORS.surfaceCode,
-                  border: `1.5px solid ${isActive ? COLORS.borderActive : COLORS.borderSubtle}`,
+                  marginLeft: depth * 28,
+                  backgroundColor: isActive ? COLORS.surfaceElevated : depth > 0 ? "transparent" : COLORS.surfaceCode,
+                  border: depth > 0 && !isActive
+                    ? `1px solid ${COLORS.borderSubtle}`
+                    : `1.5px solid ${isActive ? COLORS.borderActive : COLORS.borderSubtle}`,
                   borderRadius: RADII.sm,
-                  padding: "12px 16px",
+                  padding: depth > 0 ? "7px 12px" : "9px 14px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 16,
-                  opacity: itemSpring * (dimmed ? 0.48 : 1),
-                  transform: `translateX(${interpolate(itemSpring, [0, 1], [18, 0])}px)`,
+                  gap: 12,
+                  opacity: itemSpring * (dimmed ? 0.55 : 1),
+                  transform: `translateX(${interpolate(itemSpring, [0, 1], [14, 0])}px)`,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  {depth > 0 && (
+                    <span style={{ color: COLORS.textMuted, fontFamily: FONT_FAMILY.mono, fontSize: 13 }}>└─</span>
+                  )}
                   <AssetIcon
                     kind={item.kind ?? "file"}
-                    size={18}
-                    color={isActive ? COLORS.input : COLORS.textSecondary}
+                    size={depth > 0 ? 15 : 17}
+                    color={isActive ? COLORS.input : depth > 0 ? COLORS.textMuted : COLORS.textSecondary}
                   />
-                  <span style={{ fontFamily: FONT_FAMILY.mono, fontSize: 17, color: COLORS.textPrimary }}>
+                  <span
+                    style={{
+                      fontFamily: FONT_FAMILY.mono,
+                      fontSize: depth > 0 ? 14 : 16,
+                      color: isActive ? COLORS.textPrimary : depth > 0 ? COLORS.textSecondary : COLORS.textPrimary,
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
                     {item.path}
                   </span>
                 </div>
-                <span style={{ fontSize: 15, color: isActive ? COLORS.textPrimary : COLORS.textSecondary }}>
+                <span
+                  style={{
+                    fontSize: depth > 0 ? 13 : 14,
+                    color: isActive ? COLORS.textPrimary : COLORS.textMuted,
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
                   {item.role}
                 </span>
               </div>

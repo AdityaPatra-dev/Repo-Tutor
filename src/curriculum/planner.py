@@ -46,53 +46,54 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
     if not chapters:
         return chapters
 
-    # Summarize top-level files and directories dynamically from kb.files (entry points & code dirs first)
-    top_entries: list[dict[str, str]] = []
-    seen_top: set[str] = set()
+    # Build hierarchical tree (depth=0 for root files/folders, depth=1 for representative files inside folders)
     ep_set = set(kb.entry_points)
+    root_files = []
+    dir_children: dict[str, list] = {}
+    for f in kb.files:
+        if f.path.startswith("."):
+            continue
+        if "/" in f.path:
+            top = f.path.split("/")[0]
+            dir_children.setdefault(top, []).append(f)
+        else:
+            root_files.append(f)
 
-    def _entry_priority(f) -> tuple[int, str]:
-        top = f.path.split("/")[0]
+    # Sort root entry points first, then other code files, then docs
+    def _root_prio(f) -> tuple[int, str]:
         if f.path in ep_set:
             return (0, f.path)
-        if "/" in f.path:
-            return (1, top)
-        if top.lower().startswith("readme"):
+        if f.path.lower().startswith("readme"):
             return (2, f.path)
-        if top.lower() in ("requirements.txt", "pyproject.toml", "package.json"):
+        if f.path.lower() in ("requirements.txt", "pyproject.toml", "package.json"):
             return (3, f.path)
-        if f.path.endswith(".md") or top in ("LICENSE",):
+        if f.path.endswith(".md") or f.path == "LICENSE":
             return (5, f.path)
-        return (4, f.path)
+        return (1, f.path)
 
-    for f in sorted(kb.files, key=_entry_priority):
-        top = f.path.split("/")[0]
-        if top.startswith(".") or top in seen_top:
-            continue
-        seen_top.add(top)
-        is_dir = "/" in f.path
-        if f.path in ep_set:
-            role = "Main entry point"
-        elif is_dir:
-            role = f"Module directory ({top}/)"
-        elif top.lower().startswith("readme"):
-            role = "Project documentation"
-        elif top.lower() in ("requirements.txt", "pyproject.toml", "package.json"):
-            role = "Dependencies & setup"
-        else:
-            role = f"{f.language} source file"
-        top_entries.append({
-            "path": f"{top}/" if is_dir else top,
-            "role": role,
-            "kind": "folder" if is_dir else "file",
-        })
-        if len(top_entries) >= 6:
-            break
+    top_entries: list[dict] = []
+    spoken_parts: list[str] = []
 
-    spoken_items = ", ".join(
-        f"{item['path'].rstrip('/')} ({item['role'].lower()})"
-        for item in top_entries
-    )
+    for f in sorted(root_files, key=_root_prio)[:4]:
+        role = "Main entry point" if f.path in ep_set else ("Documentation" if f.path.lower().startswith("readme") else f"{f.language} file")
+        top_entries.append({"path": f.path, "role": role, "kind": "file", "depth": 0})
+        spoken_parts.append(f"{f.path} ({role.lower()})")
+
+    for d_name, children in sorted(dir_children.items(), key=lambda kv: -len(kv[1]))[:4]:
+        langs = sorted({c.language for c in children if c.language != "text"})[:2]
+        lang_note = ", ".join(langs) if langs else f"{len(children)} files"
+        dir_role = f"{len(children)} files ({lang_note})"
+        top_entries.append({"path": f"{d_name}/", "role": dir_role, "kind": "folder", "depth": 0})
+        spoken_parts.append(f"the {d_name} folder with {len(children)} files")
+        # Include up to 2 representative files inside this folder
+        rep = sorted(children, key=lambda c: (0 if c.path in ep_set else 1, len(c.path)))[:2]
+        for child in rep:
+            rel = child.path[len(d_name) + 1 :]
+            c_role = "Entry script" if child.path in ep_set else f"{child.language} file"
+            top_entries.append({"path": rel, "role": c_role, "kind": "file", "depth": 1})
+
+    top_entries = top_entries[:14]
+    spoken_items = ", ".join(spoken_parts)
     tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
     ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
 
@@ -100,13 +101,13 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         scene_id="ch01_s00_repo_overview",
         chapter_id=chapters[0].chapter_id,
         title=f"{kb.project_name}: Whole Repository Tour",
-        learning_objective=f"See the repository layout, key files, and entry points of {kb.project_name}.",
+        learning_objective=f"See the repository layout, key files, and what lives inside each folder of {kb.project_name}.",
         renderer="remotion_code",
         scene_kind="overview",
         narration_script=(
             f"Welcome to {kb.project_name}, built with {tech_desc}. "
-            f"Let's walk through the repository structure: {spoken_items}. "
-            f"Now let's trace how these pieces connect and open the core files one by one."
+            f"Let's walk through the repository tree: {spoken_items}. "
+            f"Now let's see how these pieces connect and open the core files one by one."
         ),
         evidence=ev,
         visual_brief={

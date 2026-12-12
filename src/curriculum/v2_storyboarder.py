@@ -229,9 +229,10 @@ def build_deterministic_direction(
                 path=str(it.get("path", "")),
                 role=str(it.get("role", "Repository item")),
                 kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module") else "file",
+                depth=int(it.get("depth", 0)),
                 highlight=(idx == 0),
             )
-            for idx, it in enumerate(raw_items[:8])
+            for idx, it in enumerate(raw_items[:14])
         ]
         setup_cmds = scene.visual_brief.get("setup_commands") or []
         repo_url = scene.visual_brief.get("repo_url")
@@ -262,6 +263,7 @@ def build_deterministic_direction(
                 end_behavior="return_to_normal",
             )
             for idx, item in enumerate(tree_items)
+            if item.depth == 0
         ]
         if timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
