@@ -74,23 +74,42 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
     top_entries: list[dict] = []
     spoken_parts: list[str] = []
 
+    def _file_icon_and_tag(f) -> tuple[str, str]:
+        p = f.path.lower()
+        if "docker" in p:
+            return ("server", "DOCKER")
+        if p.endswith(".py"):
+            return ("cpu" if f.path in ep_set else "file", "PY")
+        if p.endswith((".js", ".ts", ".tsx", ".jsx")):
+            return ("api", "JS")
+        if p.endswith(".java"):
+            return ("module", "JAVA")
+        if p.endswith((".sh", ".ps1")):
+            return ("terminal", "SHELL")
+        if p.endswith(".md"):
+            return ("file", "MD")
+        return ("file", f.language.upper()[:6] if f.language and f.language != "text" else "FILE")
+
     for f in sorted(root_files, key=_root_prio)[:4]:
         role = "Main entry point" if f.path in ep_set else ("Documentation" if f.path.lower().startswith("readme") else f"{f.language} file")
-        top_entries.append({"path": f.path, "role": role, "kind": "file", "depth": 0})
+        f_kind, f_tag = _file_icon_and_tag(f)
+        top_entries.append({"path": f.path, "role": role, "kind": f_kind, "langTag": f_tag, "depth": 0})
         spoken_parts.append(f"{f.path} ({role.lower()})")
 
     for d_name, children in sorted(dir_children.items(), key=lambda kv: -len(kv[1]))[:4]:
         langs = sorted({c.language for c in children if c.language != "text"})[:2]
         lang_note = ", ".join(langs) if langs else f"{len(children)} files"
         dir_role = f"{len(children)} files ({lang_note})"
-        top_entries.append({"path": f"{d_name}/", "role": dir_role, "kind": "folder", "depth": 0})
+        d_tag = langs[0].upper()[:6] if langs else "DIR"
+        top_entries.append({"path": f"{d_name}/", "role": dir_role, "kind": "folder", "langTag": d_tag, "depth": 0})
         spoken_parts.append(f"the {d_name} folder with {len(children)} files")
         # Include up to 2 representative files inside this folder
         rep = sorted(children, key=lambda c: (0 if c.path in ep_set else 1, len(c.path)))[:2]
         for child in rep:
             rel = child.path[len(d_name) + 1 :]
             c_role = "Entry script" if child.path in ep_set else f"{child.language} file"
-            top_entries.append({"path": rel, "role": c_role, "kind": "file", "depth": 1})
+            c_kind, c_tag = _file_icon_and_tag(child)
+            top_entries.append({"path": rel, "role": c_role, "kind": c_kind, "langTag": c_tag, "depth": 1})
 
     top_entries = top_entries[:14]
     spoken_items = ", ".join(spoken_parts)
@@ -113,6 +132,7 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         visual_brief={
             "style": "remotion_code",
             "repo_url": kb.repo_url,
+            "tech_stack": kb.tech_stack,
             "setup_commands": kb.setup_commands,
             "tree_items": top_entries,
         },

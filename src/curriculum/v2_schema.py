@@ -54,6 +54,7 @@ class RepoTreeItemV2(BaseModel):
     path: str
     role: str
     kind: AssetKind = "file"
+    langTag: Optional[str] = None
     depth: int = Field(default=0, ge=0, le=3)
     highlight: bool = False
 
@@ -70,6 +71,7 @@ class RepoIntroPayload(BaseModel):
     tagline: str
     repoUrl: Optional[str] = None
     previewImageUrl: Optional[str] = None
+    techStack: list[str] = Field(default_factory=list)
     cliCommand: str
     caption: str
     treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=16)

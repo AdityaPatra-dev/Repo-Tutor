@@ -16,6 +16,7 @@ export interface RepoTreeItem {
   path: string;
   role: string;
   kind?: AssetKind;
+  langTag?: string;
   depth?: number;
   highlight?: boolean;
 }
@@ -32,6 +33,7 @@ export interface RepoIntroProps {
   tagline: string;
   repoUrl?: string;
   previewImageUrl?: string;
+  techStack?: string[];
   provenance: ProvenanceTag;
   cliCommand: string;
   treeItems: RepoTreeItem[];
@@ -44,6 +46,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
   tagline,
   repoUrl,
   previewImageUrl,
+  techStack,
   provenance,
   cliCommand,
   treeItems,
@@ -118,9 +121,48 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
           )}
 
           <div style={{ ...TYPE_SCALE.h1, fontSize: 48, color: COLORS.textPrimary }}>{repoName}</div>
-          <div style={{ ...TYPE_SCALE.h2, fontSize: 22, fontWeight: 400, color: COLORS.textSecondary }}>
+          <div style={{ ...TYPE_SCALE.h2, fontSize: 21, fontWeight: 400, color: COLORS.textSecondary }}>
             {tagline}
           </div>
+
+          {techStack && techStack.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {techStack.slice(0, 6).map((tech) => {
+                const tLow = tech.toLowerCase();
+                const dotColor = tLow.includes("python")
+                  ? "#3B82F6"
+                  : tLow.includes("java") && !tLow.includes("script")
+                  ? "#F97316"
+                  : tLow.includes("script") || tLow.includes("ts")
+                  ? "#EAB308"
+                  : tLow.includes("docker")
+                  ? "#06B6D4"
+                  : tLow.includes("fast")
+                  ? "#10B981"
+                  : COLORS.dataPacket;
+                return (
+                  <div
+                    key={tech}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 7,
+                      backgroundColor: COLORS.surfaceElevated,
+                      border: `1px solid ${dotColor}55`,
+                      borderRadius: RADII.pill,
+                      padding: "5px 12px",
+                      fontFamily: FONT_FAMILY.mono,
+                      fontSize: 13,
+                      color: COLORS.textPrimary,
+                    }}
+                  >
+                    <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: dotColor }} />
+                    <span>{tech}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {previewImageUrl && !imgFailed && (
             <div
@@ -234,16 +276,33 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                     {item.path}
                   </span>
                 </div>
-                <span
-                  style={{
-                    fontSize: depth > 0 ? 13 : 14,
-                    color: isActive ? COLORS.textPrimary : COLORS.textMuted,
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  {item.role}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                  {item.langTag && (
+                    <span
+                      style={{
+                        fontFamily: FONT_FAMILY.mono,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        padding: "2px 7px",
+                        borderRadius: 5,
+                        backgroundColor: `${COLORS.input}1A`,
+                        border: `1px solid ${COLORS.input}44`,
+                        color: COLORS.input,
+                      }}
+                    >
+                      {item.langTag}
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      fontSize: depth > 0 ? 13 : 14,
+                      color: isActive ? COLORS.textPrimary : COLORS.textMuted,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {item.role}
+                  </span>
+                </div>
               </div>
             );
           })}

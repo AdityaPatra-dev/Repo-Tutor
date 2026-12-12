@@ -162,7 +162,8 @@ def build_deterministic_direction(
                 RepoTreeItemV2(
                     path=str(it.get("path", "")),
                     role=str(it.get("role", "Repository item")),
-                    kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module") else "file",
+                    kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module", "server", "api") else "file",
+                    langTag=it.get("langTag"),
                     depth=int(it.get("depth", 0)),
                     highlight=(idx == 0),
                 )
@@ -198,6 +199,7 @@ def build_deterministic_direction(
                     tagline=scene.learning_objective or scene.title,
                     repoUrl=repo_url,
                     previewImageUrl=_github_opengraph_url(repo_url),
+                    techStack=list(scene.visual_brief.get("tech_stack") or []),
                     cliCommand=cli_cmd,
                     caption=windows[0][2],
                     treeItems=tree_items,
@@ -686,17 +688,20 @@ async def codesign_scene_async(
             else ""
         )
         indexed_items = "\n".join(
-            f"[{i}] {it['path']} ({it['role']})" for i, it in enumerate(tree_items)
+            f"[{i}] {'  ' * int(it.get('depth', 0))}{it['path']} ({it['role']})"
+            for i, it in enumerate(tree_items)
         )
+        root_indices = [i for i, it in enumerate(tree_items) if int(it.get("depth", 0)) == 0]
         prompt = (
             f"Repository: {getattr(kb, 'project_name', repo_dir.name)}\n"
-            f"Tech Stack: {', '.join(getattr(kb, 'tech_stack', []) or [])}\n"
+            f"Languages & Tech Stack: {', '.join(getattr(kb, 'tech_stack', []) or [])}\n"
             f"README Excerpt:\n{readme_excerpt}\n\n"
             f"Repository Tree Items:\n{indexed_items}\n\n"
             "Write a warm, natural, human-sounding spoken walkthrough of this repository as JSON.\n"
             "Rules:\n"
-            "- Speak project/file names naturally for TTS (say 'Youtube Download', never say 'underscore'; say 'app dot py' or 'the desktop launcher', NEVER repeat robotic labels like '(main entry point)').\n"
-            "- Output 5-7 segments: segment 0 introduces what the repo does (active_index: -1); remaining segments walk through the key root files and folders in order, pointing active_index to the matching [index] in Repository Tree Items.\n"
+            "- Segment 0 (active_index: -1) MUST introduce what the repo does AND explicitly name the languages/tech stack used.\n"
+            f"- Cover EVERY top-level item (indices {root_indices}) in order without skipping any! For folders, mention the key files shown indented underneath.\n"
+            "- Speak project/file names naturally for TTS (say 'Youtube Download', never say 'underscore'; say 'app dot py' or 'download playlist dot py', NEVER repeat robotic labels like '(main entry point)').\n"
             'JSON format: {"segments": [{"spoken_text": "...", "active_index": -1, "caption": "short <=140 chars"}]}\n'
             "Return ONLY valid JSON."
         )

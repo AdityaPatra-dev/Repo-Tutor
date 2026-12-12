@@ -25,6 +25,7 @@ export const V2SceneRouter: React.FC<AnimationDirectionV2> = (direction) => {
           tagline={p.tagline}
           repoUrl={p.repoUrl}
           previewImageUrl={p.previewImageUrl}
+          techStack={p.techStack}
           provenance={direction.provenance}
           cliCommand={p.cliCommand}
           treeItems={p.treeItems}

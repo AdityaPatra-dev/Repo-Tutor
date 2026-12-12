@@ -27,6 +27,7 @@ export interface RepoIntroPayload {
   tagline: string;
   repoUrl?: string;
   previewImageUrl?: string;
+  techStack?: string[];
   cliCommand: string;
   caption: string;
   treeItems: RepoTreeItem[];
