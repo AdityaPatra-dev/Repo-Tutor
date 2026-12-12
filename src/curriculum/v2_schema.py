@@ -60,7 +60,7 @@ class RepoTreeItemV2(BaseModel):
 class RepoIntroStepV2(BaseModel):
     startFrame: int = Field(ge=0)
     endFrame: int = Field(gt=0)
-    activeIndex: int = Field(ge=0)
+    activeIndex: int = Field(ge=-1)
     caption: str
 
 

@@ -243,8 +243,18 @@ def build_deterministic_direction(
         cli_cmd = setup_cmds[0] if setup_cmds else f"git clone {repo_url}" if repo_url else f"cd {display_name}"
         cues = [
             VisualCue(
+                cue_id="tree_intro",
+                spoken_text="Welcome",
+                target_id="-1",
+                caption=_shorten_caption(f"{display_name} — {scene.learning_objective or scene.title}"),
+                action="reveal",
+                lifecycle="persistent",
+                end_behavior="persist",
+            )
+        ] + [
+            VisualCue(
                 cue_id=f"tree_{idx}",
-                spoken_text=item.path.strip("/").split(".")[0],
+                spoken_text=item.path.strip("/").split(".")[0].replace("_", " "),
                 target_id=str(idx),
                 caption=_shorten_caption(f"{item.path} — {item.role}"),
                 action="highlight",

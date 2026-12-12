@@ -86,10 +86,13 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
             "role": role,
             "kind": "folder" if is_dir else "file",
         })
-        if len(top_entries) >= 7:
+        if len(top_entries) >= 6:
             break
 
-    tree_desc = ", ".join(item["path"] for item in top_entries[:5])
+    spoken_items = ", ".join(
+        f"{item['path'].rstrip('/')} ({item['role'].lower()})"
+        for item in top_entries
+    )
     tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
     ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
 
@@ -102,8 +105,8 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         scene_kind="overview",
         narration_script=(
             f"Welcome to {kb.project_name}, built with {tech_desc}. "
-            f"Looking at the repository structure, the key files and folders include {tree_desc}. "
-            f"We'll walk through how these pieces connect, then open the core source files one by one in execution order."
+            f"Let's walk through the repository structure: {spoken_items}. "
+            f"Now let's trace how these pieces connect and open the core files one by one."
         ),
         evidence=ev,
         visual_brief={
