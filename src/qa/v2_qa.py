@@ -22,6 +22,8 @@ from src.curriculum.v2_schema import (
     MemoryStatePayload,
     RepoIntroPayload,
     SequenceFlowPayload,
+    TerminalDemoPayload,
+    DiffEvolutionPayload,
     validate_direction,
 )
 
@@ -130,6 +132,12 @@ def audit_direction(
                 geometric.append(f"MemoryState step {idx} stackVars overflow ({len(s.stackVars)} > 7)")
             if len(s.heapObjects) > 3:
                 geometric.append(f"MemoryState step {idx} heapObjects overflow ({len(s.heapObjects)} > 3)")
+
+    elif isinstance(p, (TerminalDemoPayload, DiffEvolutionPayload)):
+        temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
+        for idx, s in enumerate(p.steps):
+            if len(s.caption) > 180:
+                geometric.append(f"Step {idx} caption too long ({len(s.caption)} > 180 chars)")
 
     passed = not (structural or geometric or temporal)
     return QAReport(

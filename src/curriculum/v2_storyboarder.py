@@ -27,6 +27,8 @@ from src.curriculum.v2_schema import (
     RepoIntroStepV2,
     RepoTreeItemV2,
     StateEntryV2,
+    TerminalDemoPayload,
+    TerminalDemoStepV2,
     TimelineSubEventV2,
     validate_direction,
 )
@@ -449,39 +451,42 @@ def build_deterministic_direction(
             ),
         )
 
-    # 1. Contribute / CLI Setup scenes -> RepoIntroPayload with real setup & test commands
+    # 1. Contribute / CLI Setup scenes -> TerminalDemoPayload with real setup & test commands
     if scene.scene_kind == "contribute":
-        display_name = str(scene.visual_brief.get("project_name") or repo_dir.name)
-        setup_cmds = scene.visual_brief.get("setup_commands") or []
-        test_cmds = scene.visual_brief.get("test_commands") or []
-        cli_cmd = setup_cmds[0] if setup_cmds else (test_cmds[0] if test_cmds else f"cd {repo_dir.name}")
-        tree_items = [
-            RepoTreeItemV2(path=cmd, role="Setup command", kind="terminal", highlight=True)
-            for cmd in setup_cmds[:2]
-        ] + [
-            RepoTreeItemV2(path=cmd, role="Verify changes", kind="terminal", highlight=False)
-            for cmd in test_cmds[:2]
-        ] + [
-            RepoTreeItemV2(path=ev.file_path, role="First file to explore", kind="file", highlight=False)
-            for ev in ev_refs[:2]
+        setup_cmds = list(scene.visual_brief.get("setup_commands") or [])
+        test_cmds = list(scene.visual_brief.get("test_commands") or [])
+        cmds: list[tuple[str, list[str], str]] = []
+        for c in setup_cmds[:2]:
+            cmds.append((c, ["Installing dependencies...", "✓ Setup complete"], f"Run `{c}` to set up the environment."))
+        for c in test_cmds[:2]:
+            cmds.append((c, ["Running checks...", "✓ All checks passed"], f"Verify changes with `{c}`."))
+        if not cmds:
+            first_file = ev_refs[0].file_path if ev_refs else "README.md"
+            cmds = [
+                (f"cd {repo_dir.name}", [f"Entered {repo_dir.name}/"], f"Start in `{repo_dir.name}`."),
+                (f"ls -la {first_file}", [f"Inspect {first_file} to get started"], f"Explore `{first_file}` first."),
+            ]
+        step_len = max(30, duration_frames // max(1, len(cmds)))
+        term_steps = [
+            TerminalDemoStepV2(
+                startFrame=i * step_len,
+                endFrame=duration_frames - 1 if i == len(cmds) - 1 else (i + 1) * step_len - 1,
+                command=cmd,
+                outputLines=out_lines,
+                caption=_shorten_caption(cap),
+                status="ok",
+            )
+            for i, (cmd, out_lines, cap) in enumerate(cmds)
         ]
-        if not tree_items:
-            tree_items = [RepoTreeItemV2(path="README.md", role="Project entry", kind="file", highlight=True)]
         return AnimationDirectionV2(
             sceneId=scene.scene_id,
-            primitive="repo_intro",
+            primitive="terminal_demo",
             title=scene.title,
             subtitle=f"{repo_dir.name} · Quickstart",
             provenance="static_inference",
             durationFrames=duration_frames,
             evidence=ev_refs,
-            payload=RepoIntroPayload(
-                repoName=display_name,
-                tagline=scene.learning_objective or scene.title,
-                cliCommand=cli_cmd,
-                caption=(scene.narration_script[:160] + "...") if len(scene.narration_script) > 163 else (scene.narration_script or scene.title),
-                treeItems=tree_items[:6],
-            ),
+            payload=TerminalDemoPayload(shellLabel="$", steps=term_steps),
         )
 
     # 2. Architecture / data-flow scenes -> ArchFlowPayload

@@ -242,7 +242,8 @@ def compose_course_video(plan: CoursePlan, out_dir: Path) -> Path:
     for ch in plan.chapters:
         ch_dir = chapters_dir / ch.chapter_id
         ch_dir.mkdir(parents=True, exist_ok=True)
-        scene_videos: List[Path] = []
+        resolved_pairs: List[tuple[Any, Path, Path]] = []
+        hash_parts: List[str] = []
         for scene in ch.scenes:
             if not scene.video_path or not scene.audio_path:
                 continue
@@ -252,15 +253,33 @@ def compose_course_video(plan: CoursePlan, out_dir: Path) -> Path:
             audio_file = Path(scene.audio_path) if Path(scene.audio_path).exists() else (out_dir / scene.audio_path)
             if not audio_file.exists():
                 audio_file = out_dir.parent / scene.audio_path
+            if video_file.is_file() and audio_file.is_file():
+                resolved_pairs.append((scene, video_file, audio_file))
+                hash_parts.append(
+                    f"{scene.scene_id}:{video_file.stat().st_size}:{int(video_file.stat().st_mtime)}:"
+                    f"{audio_file.stat().st_size}:{int(audio_file.stat().st_mtime)}"
+                )
+        if not resolved_pairs:
+            continue
+
+        chapter_video = chapters_dir / f"{ch.chapter_id}.mp4"
+        chapter_hash_file = chapters_dir / f"{ch.chapter_id}.hash"
+        import hashlib
+        ch_hash = hashlib.sha256("|".join(hash_parts).encode("utf-8")).hexdigest()
+        if chapter_video.is_file() and chapter_video.stat().st_size > 0 and chapter_hash_file.is_file():
+            if chapter_hash_file.read_text(encoding="utf-8").strip() == ch_hash:
+                print(f"↻ Resumed chapter: {chapter_video.name}")
+                chapter_videos.append(chapter_video)
+                chapter_titles.append(ch.title)
+                continue
+
+        scene_videos: List[Path] = []
+        for scene, video_file, audio_file in resolved_pairs:
             output_scene = ch_dir / f"{scene.scene_id}.mp4"
-            # Mux video and audio
             mux_video_audio(video_file, audio_file, output_scene, scene.subtitle_path)
             scene_videos.append(output_scene)
-        if not scene_videos:
-            continue
-        # Concatenate scenes in chapter
-        chapter_video = chapters_dir / f"{ch.chapter_id}.mp4"
         concat_videos(scene_videos, chapter_video)
+        chapter_hash_file.write_text(ch_hash, encoding="utf-8")
         chapter_videos.append(chapter_video)
         chapter_titles.append(ch.title)
 
