@@ -98,8 +98,11 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
             for p in input_paths:
                 cmd.extend(["-i", str(p.resolve())])
 
-            filters = []
-            v_prev = "0:v"
+            filters = [
+                f"[{i}:v]fps=30,settb=AVTB,format=yuv420p[vin{i}]"
+                for i in range(len(input_paths))
+            ]
+            v_prev = "vin0"
             a_prev = "0:a"
             cum_dur = durations[0]
             transitions = ["smoothleft", "wipeleft", "circleopen", "fade", "slideright"]
@@ -109,7 +112,7 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
                 a_out = f"a{idx}"
                 t_name = transitions[(idx - 1) % len(transitions)]
                 filters.append(
-                    f"[{v_prev}][{idx}:v]xfade=transition={t_name}:duration={fade}:offset={offset:.3f}[{v_out}]"
+                    f"[{v_prev}][vin{idx}]xfade=transition={t_name}:duration={fade}:offset={offset:.3f}[{v_out}]"
                 )
                 filters.append(
                     f"[{a_prev}][{idx}:a]acrossfade=d={fade}[{a_out}]"

@@ -49,10 +49,17 @@ class LLMConfig:
     # Timeout
     timeout: float = float(os.getenv("LLM_TIMEOUT", "120.0"))
 
+    # Fallback chain (comma-separated models tried in order if primary fails)
+    fallback_models: list[str] = None  # type: ignore[assignment]
+
     def __post_init__(self):
         extra_headers_str = os.getenv("LLM_EXTRA_HEADERS")
         if extra_headers_str:
             self.extra_headers = json.loads(extra_headers_str)
+        raw_fallbacks = os.getenv("LLM_FALLBACK_MODELS", "")
+        self.fallback_models = [
+            m.strip() for m in raw_fallbacks.split(",") if m.strip()
+        ]
 
 
 _config: Optional[LLMConfig] = None
@@ -166,8 +173,25 @@ async def chat_completion(
     if config.extra_headers:
         request_params["extra_headers"] = config.extra_headers
 
-    async with concurrency_limit():
-        return await call_with_retry(acompletion, **request_params, config=config)
+    models_to_try = [model or config.model] + [
+        m for m in (config.fallback_models or []) if m != (model or config.model)
+    ]
+    last_err: Optional[Exception] = None
+    for idx, candidate_model in enumerate(models_to_try):
+        request_params["model"] = candidate_model
+        try:
+            async with concurrency_limit():
+                return await call_with_retry(acompletion, **request_params, config=config)
+        except Exception as e:
+            last_err = e
+            if idx < len(models_to_try) - 1:
+                print(
+                    f"[LLM Fallback] {candidate_model} failed ({type(e).__name__}: {e}); "
+                    f"trying {models_to_try[idx + 1]}..."
+                )
+                continue
+            raise
+    raise last_err  # pragma: no cover
 
 
 def chat_completion_sync(
@@ -224,8 +248,25 @@ async def vlm_completion(
     if config.extra_headers:
         request_params["extra_headers"] = config.extra_headers
 
-    async with concurrency_limit():
-        return await call_with_retry(acompletion, **request_params, config=config)
+    models_to_try = [model or config.model] + [
+        m for m in (config.fallback_models or []) if m != (model or config.model)
+    ]
+    last_err: Optional[Exception] = None
+    for idx, candidate_model in enumerate(models_to_try):
+        request_params["model"] = candidate_model
+        try:
+            async with concurrency_limit():
+                return await call_with_retry(acompletion, **request_params, config=config)
+        except Exception as e:
+            last_err = e
+            if idx < len(models_to_try) - 1:
+                print(
+                    f"[LLM Fallback] {candidate_model} failed ({type(e).__name__}: {e}); "
+                    f"trying {models_to_try[idx + 1]}..."
+                )
+                continue
+            raise
+    raise last_err  # pragma: no cover
 
 
 # =============================================================================

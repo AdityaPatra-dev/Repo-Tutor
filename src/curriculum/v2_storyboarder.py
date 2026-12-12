@@ -397,6 +397,7 @@ def build_deterministic_direction(
 
     # 1. Contribute / CLI Setup scenes -> RepoIntroPayload with real setup & test commands
     if scene.scene_kind == "contribute":
+        display_name = str(scene.visual_brief.get("project_name") or repo_dir.name)
         setup_cmds = scene.visual_brief.get("setup_commands") or []
         test_cmds = scene.visual_brief.get("test_commands") or []
         cli_cmd = setup_cmds[0] if setup_cmds else (test_cmds[0] if test_cmds else f"cd {repo_dir.name}")
@@ -745,7 +746,7 @@ async def codesign_scene_async(
             pass
         return scene
 
-    if scene.scene_kind in ("overview", "contribute") or not scene.evidence:
+    if scene.scene_kind == "contribute" or not scene.evidence:
         return scene
 
     from src.llm.client import simple_prompt
@@ -755,7 +756,7 @@ async def codesign_scene_async(
     numbered = "\n".join(f"{i + 1:02d}: {ln}" for i, ln in enumerate(code.splitlines()))
     total_lines = max(1, len(code.splitlines()))
 
-    if scene.scene_kind in ("architecture", "data_flow"):
+    if scene.scene_kind in ("architecture", "overview", "data_flow"):
         symbols = [s.name for s in (getattr(kb, "top_symbols", None) or [])[:8]]
         edges = getattr(kb, "graph_edges", None) or []
         prompt = (
