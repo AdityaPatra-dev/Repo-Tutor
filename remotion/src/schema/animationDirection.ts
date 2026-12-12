@@ -22,12 +22,18 @@ export interface RepoIntroStep {
   caption: string;
 }
 
+export interface TechBadge {
+  name: string;
+  iconUri?: string;
+}
+
 export interface RepoIntroPayload {
   repoName: string;
   tagline: string;
   repoUrl?: string;
   previewImageUrl?: string;
   techStack?: string[];
+  techStackIcons?: TechBadge[];
   cliCommand: string;
   caption: string;
   treeItems: RepoTreeItem[];

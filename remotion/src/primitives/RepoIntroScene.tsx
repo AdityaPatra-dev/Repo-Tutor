@@ -17,8 +17,10 @@ export interface RepoTreeItem {
   role: string;
   kind?: AssetKind;
   langTag?: string;
+  iconUri?: string;
   depth?: number;
   highlight?: boolean;
+  children?: RepoTreeItem[];
 }
 
 export interface RepoIntroStep {
@@ -34,6 +36,7 @@ export interface RepoIntroProps {
   repoUrl?: string;
   previewImageUrl?: string;
   techStack?: string[];
+  techStackIcons?: { name: string; iconUri?: string }[];
   provenance: ProvenanceTag;
   cliCommand: string;
   treeItems: RepoTreeItem[];
@@ -47,6 +50,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
   repoUrl,
   previewImageUrl,
   techStack,
+  techStackIcons,
   provenance,
   cliCommand,
   treeItems,
@@ -63,6 +67,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
       : null;
 
   const activeTreeIdx = activeStep ? activeStep.activeIndex : -1;
+  const activeStepAge = activeStep ? Math.max(0, frame - activeStep.startFrame) : frame;
   const displayCaption = activeStep ? activeStep.caption : caption;
 
   const heroEnter = spring({ frame, fps, config: SPRING_PRESETS.smooth });
@@ -72,6 +77,11 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
       extrapolateRight: "clamp",
     })
   );
+
+  const badges =
+    techStackIcons && techStackIcons.length > 0
+      ? techStackIcons
+      : (techStack || []).map((name) => ({ name, iconUri: undefined }));
 
   return (
     <StageShell
@@ -89,7 +99,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
           alignItems: "center",
         }}
       >
-        {/* Left: Repo Identity, Preview Card & CLI */}
+        {/* Left: Repo Identity, Tech Stack Icons, Preview Card & CLI */}
         <div
           style={{
             display: "flex",
@@ -125,39 +135,38 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
             {tagline}
           </div>
 
-          {techStack && techStack.length > 0 && (
+          {badges.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {techStack.slice(0, 6).map((tech) => {
-                const tLow = tech.toLowerCase();
-                const dotColor = tLow.includes("python")
-                  ? "#3B82F6"
-                  : tLow.includes("java") && !tLow.includes("script")
-                  ? "#F97316"
-                  : tLow.includes("script") || tLow.includes("ts")
-                  ? "#EAB308"
-                  : tLow.includes("docker")
-                  ? "#06B6D4"
-                  : tLow.includes("fast")
-                  ? "#10B981"
-                  : COLORS.dataPacket;
+              {badges.slice(0, 6).map((badge, bIdx) => {
+                const pillPop = spring({
+                  frame: Math.max(0, frame - 14 - bIdx * 8),
+                  fps,
+                  config: SPRING_PRESETS.snappy,
+                });
                 return (
                   <div
-                    key={tech}
+                    key={badge.name}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 7,
+                      gap: 8,
                       backgroundColor: COLORS.surfaceElevated,
-                      border: `1px solid ${dotColor}55`,
+                      border: `1px solid ${COLORS.border}`,
                       borderRadius: RADII.pill,
-                      padding: "5px 12px",
+                      padding: "6px 14px",
                       fontFamily: FONT_FAMILY.mono,
-                      fontSize: 13,
+                      fontSize: 14,
                       color: COLORS.textPrimary,
+                      opacity: pillPop,
+                      transform: `scale(${interpolate(pillPop, [0, 1], [0.85, 1])})`,
                     }}
                   >
-                    <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: dotColor }} />
-                    <span>{tech}</span>
+                    {badge.iconUri ? (
+                      <Img src={badge.iconUri} style={{ width: 16, height: 16, objectFit: "contain" }} />
+                    ) : (
+                      <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: COLORS.input }} />
+                    )}
+                    <span>{badge.name}</span>
                   </div>
                 );
               })}
@@ -207,7 +216,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
           </div>
         </div>
 
-        {/* Right: Nested Repository Tree ("What is inside what") */}
+        {/* Right: Accordion Folder Tree (expands open when spoken, collapses afterward) */}
         <div
           style={{
             backgroundColor: COLORS.surface,
@@ -217,8 +226,8 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
             boxShadow: SHADOWS.card,
             display: "flex",
             flexDirection: "column",
-            gap: 6,
-            maxHeight: 680,
+            gap: 8,
+            maxHeight: 690,
             overflow: "hidden",
           }}
         >
@@ -226,83 +235,150 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
             REPOSITORY TREE & CONTENTS
           </div>
           {treeItems.map((item, idx) => {
-            const depth = item.depth ?? 0;
             const itemSpring = spring({
               frame: Math.max(0, frame - 6 - idx * 5),
               fps,
               config: SPRING_PRESETS.snappy,
             });
             const isActive = activeTreeIdx === -1 ? Boolean(item.highlight) : activeTreeIdx === idx;
-            const dimmed = activeTreeIdx !== -1 && !isActive && depth === 0;
+            const dimmed = activeTreeIdx !== -1 && !isActive;
+            const hasChildren = Boolean(item.children && item.children.length > 0);
+            const expandProgress =
+              isActive && hasChildren
+                ? spring({ frame: activeStepAge, fps, config: SPRING_PRESETS.smooth })
+                : 0;
 
             return (
-              <div
-                key={`${idx}-${item.path}`}
-                style={{
-                  marginLeft: depth * 28,
-                  backgroundColor: isActive ? COLORS.surfaceElevated : depth > 0 ? "transparent" : COLORS.surfaceCode,
-                  border: depth > 0 && !isActive
-                    ? `1px solid ${COLORS.borderSubtle}`
-                    : `1.5px solid ${isActive ? COLORS.borderActive : COLORS.borderSubtle}`,
-                  borderRadius: RADII.sm,
-                  padding: depth > 0 ? "7px 12px" : "9px 14px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  opacity: itemSpring * (dimmed ? 0.55 : 1),
-                  transform: `translateX(${interpolate(itemSpring, [0, 1], [14, 0])}px)`,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                  {depth > 0 && (
-                    <span style={{ color: COLORS.textMuted, fontFamily: FONT_FAMILY.mono, fontSize: 13 }}>└─</span>
-                  )}
-                  <AssetIcon
-                    kind={item.kind ?? "file"}
-                    size={depth > 0 ? 15 : 17}
-                    color={isActive ? COLORS.input : depth > 0 ? COLORS.textMuted : COLORS.textSecondary}
-                  />
-                  <span
-                    style={{
-                      fontFamily: FONT_FAMILY.mono,
-                      fontSize: depth > 0 ? 14 : 16,
-                      color: isActive ? COLORS.textPrimary : depth > 0 ? COLORS.textSecondary : COLORS.textPrimary,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {item.path}
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                  {item.langTag && (
+              <div key={`${idx}-${item.path}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div
+                  style={{
+                    backgroundColor: isActive ? COLORS.surfaceElevated : COLORS.surfaceCode,
+                    border: `1.5px solid ${isActive ? COLORS.borderActive : COLORS.borderSubtle}`,
+                    borderRadius: RADII.sm,
+                    padding: "10px 14px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    opacity: itemSpring * (dimmed ? 0.5 : 1),
+                    transform: `translateX(${interpolate(itemSpring, [0, 1], [14, 0])}px)`,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                    {item.iconUri ? (
+                      <Img src={item.iconUri} style={{ width: 18, height: 18, objectFit: "contain", flexShrink: 0 }} />
+                    ) : (
+                      <AssetIcon
+                        kind={item.kind ?? "file"}
+                        size={17}
+                        color={isActive ? COLORS.input : COLORS.textSecondary}
+                      />
+                    )}
                     <span
                       style={{
                         fontFamily: FONT_FAMILY.mono,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        padding: "2px 7px",
-                        borderRadius: 5,
-                        backgroundColor: `${COLORS.input}1A`,
-                        border: `1px solid ${COLORS.input}44`,
-                        color: COLORS.input,
+                        fontSize: 16,
+                        color: COLORS.textPrimary,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
                       }}
                     >
-                      {item.langTag}
+                      {item.path}
                     </span>
-                  )}
-                  <span
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    {item.langTag && (
+                      <span
+                        style={{
+                          fontFamily: FONT_FAMILY.mono,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "2px 7px",
+                          borderRadius: 5,
+                          backgroundColor: `${COLORS.input}1A`,
+                          border: `1px solid ${COLORS.input}44`,
+                          color: COLORS.input,
+                        }}
+                      >
+                        {item.langTag}
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        fontSize: 14,
+                        color: isActive ? COLORS.textPrimary : COLORS.textMuted,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {item.role}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Expanded folder children — revealed only while this folder is active */}
+                {isActive && hasChildren && (
+                  <div
                     style={{
-                      fontSize: depth > 0 ? 13 : 14,
-                      color: isActive ? COLORS.textPrimary : COLORS.textMuted,
-                      whiteSpace: "nowrap",
+                      marginLeft: 24,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 5,
+                      opacity: expandProgress,
+                      maxHeight: interpolate(expandProgress, [0, 1], [0, 320]),
+                      overflow: "hidden",
                     }}
                   >
-                    {item.role}
-                  </span>
-                </div>
+                    {item.children!.map((child, cIdx) => {
+                      const childPop = spring({
+                        frame: Math.max(0, activeStepAge - cIdx * 4),
+                        fps,
+                        config: SPRING_PRESETS.snappy,
+                      });
+                      return (
+                        <div
+                          key={`${idx}-${cIdx}-${child.path}`}
+                          style={{
+                            backgroundColor: COLORS.surfaceCode,
+                            border: `1px solid ${COLORS.border}`,
+                            borderRadius: RADII.sm,
+                            padding: "6px 12px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
+                            opacity: childPop,
+                            transform: `translateX(${interpolate(childPop, [0, 1], [10, 0])}px)`,
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                            <span style={{ color: COLORS.textMuted, fontFamily: FONT_FAMILY.mono, fontSize: 12 }}>└─</span>
+                            {child.iconUri ? (
+                              <Img src={child.iconUri} style={{ width: 15, height: 15, objectFit: "contain", flexShrink: 0 }} />
+                            ) : (
+                              <AssetIcon kind={child.kind ?? "file"} size={14} color={COLORS.input} />
+                            )}
+                            <span
+                              style={{
+                                fontFamily: FONT_FAMILY.mono,
+                                fontSize: 14,
+                                color: COLORS.textPrimary,
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {child.path}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: 12, color: COLORS.textSecondary, whiteSpace: "nowrap" }}>
+                            {child.role}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}

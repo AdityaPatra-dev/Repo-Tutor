@@ -74,26 +74,28 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
     top_entries: list[dict] = []
     spoken_parts: list[str] = []
 
-    def _file_icon_and_tag(f) -> tuple[str, str]:
+    from src.assets.library import resolve_icon_data_uri
+
+    def _file_icon_and_tag(f) -> tuple[str, str, str]:
         p = f.path.lower()
         if "docker" in p:
-            return ("server", "DOCKER")
+            return ("server", "DOCKER", resolve_icon_data_uri("docker"))
         if p.endswith(".py"):
-            return ("cpu" if f.path in ep_set else "file", "PY")
+            return ("cpu" if f.path in ep_set else "file", "PY", resolve_icon_data_uri("python"))
         if p.endswith((".js", ".ts", ".tsx", ".jsx")):
-            return ("api", "JS")
+            return ("api", "JS", resolve_icon_data_uri("javascript"))
         if p.endswith(".java"):
-            return ("module", "JAVA")
+            return ("module", "JAVA", resolve_icon_data_uri("java"))
         if p.endswith((".sh", ".ps1")):
-            return ("terminal", "SHELL")
+            return ("terminal", "SHELL", resolve_icon_data_uri("bash"))
         if p.endswith(".md"):
-            return ("file", "MD")
-        return ("file", f.language.upper()[:6] if f.language and f.language != "text" else "FILE")
+            return ("file", "MD", resolve_icon_data_uri("markdown"))
+        return ("file", f.language.upper()[:6] if f.language and f.language != "text" else "FILE", resolve_icon_data_uri(f.language or "code"))
 
     for f in sorted(root_files, key=_root_prio)[:4]:
         role = "Main entry point" if f.path in ep_set else ("Documentation" if f.path.lower().startswith("readme") else f"{f.language} file")
-        f_kind, f_tag = _file_icon_and_tag(f)
-        top_entries.append({"path": f.path, "role": role, "kind": f_kind, "langTag": f_tag, "depth": 0})
+        f_kind, f_tag, f_icon = _file_icon_and_tag(f)
+        top_entries.append({"path": f.path, "role": role, "kind": f_kind, "langTag": f_tag, "iconUri": f_icon, "depth": 0, "children": []})
         spoken_parts.append(f"{f.path} ({role.lower()})")
 
     for d_name, children in sorted(dir_children.items(), key=lambda kv: -len(kv[1]))[:4]:
@@ -101,17 +103,25 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         lang_note = ", ".join(langs) if langs else f"{len(children)} files"
         dir_role = f"{len(children)} files ({lang_note})"
         d_tag = langs[0].upper()[:6] if langs else "DIR"
-        top_entries.append({"path": f"{d_name}/", "role": dir_role, "kind": "folder", "langTag": d_tag, "depth": 0})
-        spoken_parts.append(f"the {d_name} folder with {len(children)} files")
-        # Include up to 2 representative files inside this folder
-        rep = sorted(children, key=lambda c: (0 if c.path in ep_set else 1, len(c.path)))[:2]
+        d_icon = resolve_icon_data_uri(langs[0]) if langs else ""
+        # Include up to 6 real files inside this folder (code/entry files first)
+        rep = sorted(
+            children,
+            key=lambda c: (0 if c.path in ep_set else (1 if c.language != "text" else 2), len(c.path)),
+        )[:6]
+        child_dicts = []
         for child in rep:
             rel = child.path[len(d_name) + 1 :]
             c_role = "Entry script" if child.path in ep_set else f"{child.language} file"
-            c_kind, c_tag = _file_icon_and_tag(child)
-            top_entries.append({"path": rel, "role": c_role, "kind": c_kind, "langTag": c_tag, "depth": 1})
+            c_kind, c_tag, c_icon = _file_icon_and_tag(child)
+            child_dicts.append({"path": rel, "role": c_role, "kind": c_kind, "langTag": c_tag, "iconUri": c_icon, "depth": 1})
+        top_entries.append({"path": f"{d_name}/", "role": dir_role, "kind": "folder", "langTag": d_tag, "iconUri": d_icon, "depth": 0, "children": child_dicts})
+        spoken_parts.append(f"the {d_name} folder with {len(children)} files")
 
-    top_entries = top_entries[:14]
+    tech_stack_icons = [
+        {"name": t, "iconUri": resolve_icon_data_uri(t)}
+        for t in (kb.tech_stack or [])[:6]
+    ]
     spoken_items = ", ".join(spoken_parts)
     tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
     ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
@@ -133,6 +143,7 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
             "style": "remotion_code",
             "repo_url": kb.repo_url,
             "tech_stack": kb.tech_stack,
+            "tech_stack_icons": tech_stack_icons,
             "setup_commands": kb.setup_commands,
             "tree_items": top_entries,
         },

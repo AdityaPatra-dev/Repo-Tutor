@@ -86,6 +86,21 @@ def _extract_spoken_nodes(narration: str) -> list[str]:
     return seen[:8]
 
 
+def _to_tree_item_v2(it: dict[str, Any], idx: int = 0) -> RepoTreeItemV2:
+    allowed_kinds = ("folder", "file", "terminal", "git", "cpu", "module", "server", "api")
+    k = it.get("kind", "file")
+    return RepoTreeItemV2(
+        path=str(it.get("path", "")),
+        role=str(it.get("role", "Repository item")),
+        kind=k if k in allowed_kinds else "file",
+        langTag=it.get("langTag"),
+        iconUri=it.get("iconUri"),
+        depth=int(it.get("depth", 0)),
+        highlight=(idx == 0),
+        children=[_to_tree_item_v2(c, c_i) for c_i, c in enumerate((it.get("children") or [])[:6])],
+    )
+
+
 def _shorten_caption(text: str, limit: int = 165) -> str:
     text = " ".join(text.split())
     if len(text) <= limit:
@@ -131,17 +146,7 @@ def build_deterministic_direction(
             )
             for i, seg in enumerate(segs)
         ]
-        if segment_windows and len(segment_windows) == len(segs):
-            windows = [
-                (
-                    segment_windows[i][0],
-                    segment_windows[i][1],
-                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
-                )
-                for i in range(len(segs))
-            ]
-            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
-        elif timing_track and cues:
+        if timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             windows = [(ev_t.start_frame, ev_t.end_frame, ev_t.caption) for ev_t in timed]
@@ -158,17 +163,7 @@ def build_deterministic_direction(
 
         if codesigned.get("mode") == "repo_intro":
             raw_items = scene.visual_brief.get("tree_items") or []
-            tree_items = [
-                RepoTreeItemV2(
-                    path=str(it.get("path", "")),
-                    role=str(it.get("role", "Repository item")),
-                    kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module", "server", "api") else "file",
-                    langTag=it.get("langTag"),
-                    depth=int(it.get("depth", 0)),
-                    highlight=(idx == 0),
-                )
-                for idx, it in enumerate(raw_items[:14])
-            ]
+            tree_items = [_to_tree_item_v2(it, idx) for idx, it in enumerate(raw_items[:10])]
             setup_cmds = scene.visual_brief.get("setup_commands") or []
             repo_url = scene.visual_brief.get("repo_url")
             display_name = (
@@ -200,6 +195,7 @@ def build_deterministic_direction(
                     repoUrl=repo_url,
                     previewImageUrl=_github_opengraph_url(repo_url),
                     techStack=list(scene.visual_brief.get("tech_stack") or []),
+                    techStackIcons=list(scene.visual_brief.get("tech_stack_icons") or []),
                     cliCommand=cli_cmd,
                     caption=windows[0][2],
                     treeItems=tree_items,
@@ -286,16 +282,7 @@ def build_deterministic_direction(
     # 0. Whole-Repo Overview & File Tree scene -> RepoIntroPayload with GitHub preview + timed tree walk
     if scene.scene_kind == "overview" and scene.visual_brief.get("tree_items"):
         raw_items = scene.visual_brief.get("tree_items") or []
-        tree_items = [
-            RepoTreeItemV2(
-                path=str(it.get("path", "")),
-                role=str(it.get("role", "Repository item")),
-                kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module") else "file",
-                depth=int(it.get("depth", 0)),
-                highlight=(idx == 0),
-            )
-            for idx, it in enumerate(raw_items[:14])
-        ]
+        tree_items = [_to_tree_item_v2(it, idx) for idx, it in enumerate(raw_items[:10])]
         setup_cmds = scene.visual_brief.get("setup_commands") or []
         repo_url = scene.visual_brief.get("repo_url")
         display_name = (
@@ -327,17 +314,7 @@ def build_deterministic_direction(
             for idx, item in enumerate(tree_items)
             if item.depth == 0
         ]
-        if segment_windows and len(segment_windows) == len(segs):
-            windows = [
-                (
-                    segment_windows[i][0],
-                    segment_windows[i][1],
-                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
-                )
-                for i in range(len(segs))
-            ]
-            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
-        elif timing_track and cues:
+        if timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             intro_steps = [
@@ -687,11 +664,13 @@ async def codesign_scene_async(
             if readme_path.is_file()
             else ""
         )
-        indexed_items = "\n".join(
-            f"[{i}] {'  ' * int(it.get('depth', 0))}{it['path']} ({it['role']})"
-            for i, it in enumerate(tree_items)
-        )
-        root_indices = [i for i, it in enumerate(tree_items) if int(it.get("depth", 0)) == 0]
+        indexed_lines = []
+        for i, it in enumerate(tree_items):
+            indexed_lines.append(f"[{i}] {it['path']} ({it['role']})")
+            for ch in (it.get("children") or []):
+                indexed_lines.append(f"     └─ {ch['path']} ({ch['role']})")
+        indexed_items = "\n".join(indexed_lines)
+        root_indices = list(range(len(tree_items)))
         prompt = (
             f"Repository: {getattr(kb, 'project_name', repo_dir.name)}\n"
             f"Languages & Tech Stack: {', '.join(getattr(kb, 'tech_stack', []) or [])}\n"
