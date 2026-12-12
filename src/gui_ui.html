@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RepoTutor Studio</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #121722;
+      --panel-2: #181f2e;
+      --border: #263147;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(59,130,246,0.15);
+      color: #93c5fd;
+      border: 1px solid rgba(59,130,246,0.35);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 18px;
+      padding: 18px 24px;
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+    input[type="text"], input[type="number"], input[type="password"], select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13px;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--accent); }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row > * { flex: 1; }
+    .checks { display: flex; gap: 16px; margin-top: 12px; font-size: 13px; color: var(--text); }
+    .checks label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: var(--accent);
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button.secondary:hover:not(:disabled) { background: #20293d; }
+    button.danger { background: var(--red); }
+    .btn-bar { display: flex; gap: 10px; margin-top: 16px; }
+    .btn-bar button { flex: 1; }
+
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .step {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .step.active { border-color: var(--accent); color: #93c5fd; background: rgba(59,130,246,0.12); }
+    .step.done { border-color: rgba(34,197,94,0.45); color: #86efac; background: rgba(34,197,94,0.1); }
+    .step.error { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+
+    pre#logs {
+      background: #07090e;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      height: 270px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .courses { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+    .course-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .course-item .meta { font-size: 12px; color: var(--muted); }
+    video {
+      width: 100%;
+      max-height: 360px;
+      border-radius: 10px;
+      background: #000;
+      border: 1px solid var(--border);
+      margin-top: 12px;
+    }
+    .status-pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .status-pill.running { border-color: var(--amber); color: #fcd34d; }
+    .status-pill.ok { border-color: var(--green); color: #86efac; }
+    .status-pill.err { border-color: var(--red); color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>RepoTutor Studio</span>
+      <span class="badge" id="platformBadge">Cross-Platform</span>
+    </div>
+    <div class="row" style="flex:0 0 auto; gap:10px;">
+      <span class="status-pill" id="runStatus">Idle</span>
+      <button class="secondary" onclick="refreshCourses()">Refresh Library</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <div class="card">
+        <h2>Generate Course</h2>
+        <label for="repoInput">GitHub URL or Local Repo Path</label>
+        <input id="repoInput" type="text" placeholder="https://github.com/user/repo or /path/to/repo" />
+
+        <div class="row">
+          <div>
+            <label for="chaptersInput">Max Chapters</label>
+            <input id="chaptersInput" type="number" min="1" max="30" value="4" />
+          </div>
+          <div>
+            <label for="outputInput">Output Directory</label>
+            <input id="outputInput" type="text" value="output" />
+          </div>
+        </div>
+
+        <div class="checks">
+          <label><input id="skipVlm" type="checkbox" /> Skip VLM Check</label>
+          <label><input id="noLlm" type="checkbox" /> Deterministic (No LLM)</label>
+        </div>
+
+        <div class="btn-bar">
+          <button id="startBtn" onclick="startGenerate()">Generate Course</button>
+          <button id="stopBtn" class="danger" onclick="stopGenerate()" disabled>Stop</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>LLM & FreeLlmApi Settings</h2>
+        <label for="baseUrlInput">Base URL</label>
+        <input id="baseUrlInput" type="text" placeholder="http://127.0.0.1:31415/v1" />
+
+        <label for="modelInput">Primary Model</label>
+        <div class="row">
+          <input id="modelInput" type="text" list="modelList" placeholder="openai/claude-sonnet-4-5" />
+          <button class="secondary" style="flex:0 0 auto;" onclick="loadModels()">Fetch</button>
+        </div>
+        <datalist id="modelList"></datalist>
+
+        <label for="fallbackInput">Fallback Models (comma-separated)</label>
+        <input id="fallbackInput" type="text" placeholder="openai/claude-opus-4-5,openai/qwen3-coder-480b-a35b-instruct" />
+
+        <label for="apiKeyInput">API Key (leave blank to keep existing)</label>
+        <input id="apiKeyInput" type="password" placeholder="Configured in .env" />
+
+        <div class="btn-bar">
+          <button class="secondary" onclick="saveConfig()">Save Settings</button>
+        </div>
+        <div id="configMsg" style="font-size:12px; color:var(--muted); margin-top:8px;"></div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <div class="card">
+        <h2>Pipeline Progress</h2>
+        <div class="stepper" id="stepper">
+          <div class="step" data-phase="2">2. Ingest</div>
+          <div class="step" data-phase="3">3. Plan</div>
+          <div class="step" data-phase="3b">3B. Co-Design</div>
+          <div class="step" data-phase="4">4. TTS Sync</div>
+          <div class="step" data-phase="5">5. 4K Render</div>
+          <div class="step" data-phase="6">6. Compose</div>
+        </div>
+        <pre id="logs">Ready. Enter a GitHub URL or local repository path and click Generate Course.</pre>
+      </div>
+
+      <div class="card">
+        <h2>Generated Courses</h2>
+        <div class="courses" id="courseList"></div>
+        <video id="player" controls style="display:none;"></video>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const logsEl = document.getElementById('logs');
+    const runStatusEl = document.getElementById('runStatus');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    let lastLogLen = 0;
+
+    function updateStepper(phase, running, exitCode) {
+      const order = ['2', '3', '3b', '4', '5', '6'];
+      const curIdx = order.indexOf(String(phase || '').toLowerCase());
+      document.querySelectorAll('.step').forEach((el) => {
+        const idx = order.indexOf(el.dataset.phase);
+        el.className = 'step';
+        if (exitCode === 0 && !running) {
+          el.classList.add('done');
+        } else if (curIdx >= 0) {
+          if (idx < curIdx) el.classList.add('done');
+          else if (idx === curIdx) el.classList.add(exitCode && !running ? 'error' : 'active');
+        }
+      });
+    }
+
+    async function pollStatus() {
+      try {
+        const r = await fetch('/api/status');
+        const s = await r.json();
+        document.getElementById('platformBadge').textContent = s.platform || 'Cross-Platform';
+        startBtn.disabled = s.running;
+        stopBtn.disabled = !s.running;
+        runStatusEl.className = 'status-pill ' + (s.running ? 'running' : (s.exit_code === 0 ? 'ok' : (s.exit_code !== null ? 'err' : '')));
+        runStatusEl.textContent = s.running ? `Running (${s.repo})` : (s.exit_code === 0 ? 'Completed' : (s.exit_code !== null ? `Failed (${s.exit_code})` : 'Idle'));
+        updateStepper(s.phase, s.running, s.exit_code);
+        if (s.logs && s.logs.length !== lastLogLen) {
+          logsEl.textContent = s.logs.join('\n') || 'Ready.';
+          logsEl.scrollTop = logsEl.scrollHeight;
+          lastLogLen = s.logs.length;
+          if (!s.running && s.exit_code === 0) refreshCourses();
+        }
+      } catch (e) {}
+    }
+
+    async function startGenerate() {
+      const repo = document.getElementById('repoInput').value.trim();
+      if (!repo) { alert('Please enter a GitHub URL or local path.'); return; }
+      lastLogLen = 0;
+      logsEl.textContent = 'Starting pipeline...';
+      const r = await fetch('/api/generate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          repo,
+          max_chapters: Number(document.getElementById('chaptersInput').value || 4),
+          output_dir: document.getElementById('outputInput').value.trim() || 'output',
+          skip_vlm: document.getElementById('skipVlm').checked,
+          no_llm: document.getElementById('noLlm').checked,
+        }),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        alert(err.error || 'Failed to start generation');
+      }
+      pollStatus();
+    }
+
+    async function stopGenerate() {
+      await fetch('/api/cancel', { method: 'POST' });
+      pollStatus();
+    }
+
+    async function loadConfig() {
+      const r = await fetch('/api/config');
+      const c = await r.json();
+      document.getElementById('baseUrlInput').value = c.base_url || '';
+      document.getElementById('modelInput').value = c.model || '';
+      document.getElementById('fallbackInput').value = c.fallback_models || '';
+      if (c.has_api_key) {
+        document.getElementById('apiKeyInput').placeholder = `Saved (${c.api_key_preview})`;
+      }
+    }
+
+    async function saveConfig() {
+      const payload = {
+        base_url: document.getElementById('baseUrlInput').value.trim(),
+        model: document.getElementById('modelInput').value.trim(),
+        fallback_models: document.getElementById('fallbackInput').value.trim(),
+        api_key: document.getElementById('apiKeyInput').value.trim(),
+      };
+      const r = await fetch('/api/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+      });
+      const res = await r.json();
+      document.getElementById('configMsg').textContent = res.ok ? 'Saved to .env (applies to next run).' : (res.error || 'Save failed');
+      document.getElementById('apiKeyInput').value = '';
+      loadConfig();
+    }
+
+    async function loadModels() {
+      const msg = document.getElementById('configMsg');
+      msg.textContent = 'Fetching models...';
+      try {
+        const r = await fetch('/api/models');
+        const data = await r.json();
+        const dl = document.getElementById('modelList');
+        dl.innerHTML = '';
+        (data.models || []).forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m.startsWith('openai/') ? m : `openai/${m}`;
+          dl.appendChild(opt);
+        });
+        msg.textContent = data.models?.length ? `Loaded ${data.models.length} models.` : (data.error || 'No models found.');
+      } catch (e) {
+        msg.textContent = 'Could not reach LLM endpoint.';
+      }
+    }
+
+    async function refreshCourses() {
+      const outDir = document.getElementById('outputInput').value.trim() || 'output';
+      const r = await fetch('/api/courses?output_dir=' + encodeURIComponent(outDir));
+      const data = await r.json();
+      const list = document.getElementById('courseList');
+      list.innerHTML = '';
+      if (!data.courses || !data.courses.length) {
+        list.innerHTML = '<div class="meta">No generated courses found in ' + outDir + '.</div>';
+        return;
+      }
+      data.courses.forEach((c) => {
+        const div = document.createElement('div');
+        div.className = 'course-item';
+        div.innerHTML = `
+          <div>
+            <strong>${c.name}</strong>
+            <div class="meta">${c.has_video ? 'course.mp4 ready' : 'no course.mp4'} · ${c.chapters} chapters</div>
+          </div>
+          <div class="row" style="flex:0 0 auto; gap:6px;">
+            ${c.has_video ? `<button onclick="playVideo('${encodeURIComponent(c.video_rel)}')">Play</button>` : ''}
+            ${c.has_companion ? `<button class="secondary" onclick="window.open('/companion/${encodeURIComponent(c.name)}/index.html', '_blank')">Companion</button>` : ''}
+            <button class="secondary" onclick="openFolder('${encodeURIComponent(c.path)}')">Folder</button>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function playVideo(rel) {
+      const player = document.getElementById('player');
+      player.src = '/video/' + rel;
+      player.style.display = 'block';
+      player.play().catch(() => {});
+    }
+
+    async function openFolder(path) {
+      await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ path: decodeURIComponent(path) }),
+      });
+    }
+
+    loadConfig();
+    refreshCourses();
+    pollStatus();
+    setInterval(pollStatus, 1500);
+  </script>
+</body>
+</html>
