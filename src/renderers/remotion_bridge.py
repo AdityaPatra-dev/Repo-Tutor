@@ -103,7 +103,7 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
 
 
 QUALITY_PROFILES: dict[str, dict[str, str]] = {
-    "preview": {"scale": "0.667", "crf": "18", "label": "720p Preview"},
+    "preview": {"scale": "0.75", "crf": "18", "label": "810p Preview"},
     "balanced": {"scale": "1", "crf": "14", "label": "1080p Balanced"},
     "studio": {"scale": "2", "crf": "8", "label": "4K Studio"},
 }
