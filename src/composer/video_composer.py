@@ -20,16 +20,25 @@ def run_ffmpeg(cmd: List[str], description: str = "") -> None:
         print(f"✗ {description} failed: {e.stderr or e.stdout}")
         raise
 
+def _has_nvidia_gpu() -> bool:
+    try:
+        return subprocess.run(["nvidia-smi"], capture_output=True, check=False).returncode == 0
+    except Exception:
+        return False
+
+
 def _pick_h264_encoder() -> list[str]:
-    """Use libx264 High CRF 16 if available, else SVT-AV1 CRF 20, else libopenh264."""
+    """Pick fastest high-quality H.264 encoder (NVENC -> libx264 -> libopenh264 -> fast SVT-AV1)."""
     try:
         out = subprocess.run(["ffmpeg", "-encoders"], capture_output=True, text=True, check=True).stdout
+        if "h264_nvenc" in out and _has_nvidia_gpu():
+            return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18", "-pix_fmt", "yuv420p"]
         if "libx264" in out:
-            return ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]
-        if "libsvtav1" in out:
-            return ["-c:v", "libsvtav1", "-crf", "14", "-preset", "5", "-pix_fmt", "yuv420p"]
+            return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]
         if "libopenh264" in out:
-            return ["-c:v", "libopenh264", "-b:v", "8M"]
+            return ["-c:v", "libopenh264", "-b:v", "12M", "-pix_fmt", "yuv420p"]
+        if "libsvtav1" in out:
+            return ["-c:v", "libsvtav1", "-crf", "18", "-preset", "8", "-pix_fmt", "yuv420p"]
     except Exception:
         pass
     return ["-c:v", "mpeg4", "-q:v", "4"]

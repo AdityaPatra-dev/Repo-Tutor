@@ -35,6 +35,8 @@ async def _run_pipeline(
     skip_vlm: bool = False,
     no_llm: bool = False,
     v2: bool = True,
+    full_course: bool = False,
+    resume: bool = True,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
     console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
@@ -53,6 +55,9 @@ async def _run_pipeline(
         repo_dir,
         output_dir=output_dir,
         max_chapters=max_chapters,
+        use_llm=not no_llm,
+        full_course=full_course,
+    )
         use_llm=not no_llm,
     )
     report = validate_course_plan(plan, repo_dir)
@@ -127,6 +132,17 @@ async def _run_pipeline(
                         f"  [yellow]QA notice ({scene.scene_id}):[/yellow] "
                         f"geom={qa.geometric_errors} temp={qa.temporal_errors}"
                     )
+                cached_mp4 = project_out / "video" / f"{scene.scene_id}_v2.mp4"
+                cached_props = project_out / "video" / f"{scene.scene_id}_v2_props.json"
+                if resume and cached_mp4.is_file() and cached_props.is_file():
+                    import json as _json
+                    try:
+                        if _json.loads(cached_props.read_text(encoding="utf-8")) == direction.model_dump(by_alias=True):
+                            scene.video_path = str(cached_mp4.relative_to(project_out))
+                            console.print(f"  ↻ Resumed [{direction.primitive}]: {cached_mp4.name}")
+                            continue
+                    except Exception:
+                        pass
                 rendered = render_v2_direction(direction, project_out)
                 scene.video_path = str(rendered.relative_to(project_out))
                 console.print(f"  ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
@@ -174,6 +190,8 @@ def generate(
     skip_vlm: bool = typer.Option(False, help="Skip VLM layout check"),
     no_llm: bool = typer.Option(False, help="Run deterministically without LLM calls"),
     v2: bool = typer.Option(True, "--v2/--v1", help="Use V2 Remotion-first motion studio pipeline"),
+    full_course: bool = typer.Option(False, "--full-course", help="Tour every core source file in depth"),
+    resume: bool = typer.Option(True, "--resume/--no-resume", help="Reuse unchanged rendered scene checkpoints"),
 ) -> None:
     """Generate a RepoTutor course for a repository."""
     asyncio.run(
@@ -184,6 +202,8 @@ def generate(
             skip_vlm=skip_vlm,
             no_llm=no_llm,
             v2=v2,
+            full_course=full_course,
+            resume=resume,
         )
     )
 
