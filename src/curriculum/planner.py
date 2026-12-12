@@ -569,17 +569,97 @@ def _run_coro(coro):
         return ex.submit(asyncio.run, coro).result()
 
 
+_CODE_EXTS = {
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".java", ".kt",
+    ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift",
+}
+
+
+def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: int = 40) -> CoursePlan:
+    """Build an in-depth, file-by-file CoursePlan covering every core source file."""
+    base = _build_deterministic_plan(kb, repo_dir, max_chapters=2)
+    chapters: list[ChapterPlan] = [base.chapters[0]]  # Keep Overview / Architecture chapter 1
+
+    # Rank files: entry points first, then files with top symbols, then remaining code files
+    ep_set = set(kb.entry_points)
+    sym_rank = {s.file_path: i for i, s in enumerate(kb.top_symbols)}
+    code_files = [
+        f for f in kb.files
+        if Path(f.path).suffix.lower() in _CODE_EXTS
+        and not any(seg in f.path.lower() for seg in ("node_modules/", ".min.", "dist/", "build/"))
+    ]
+    code_files.sort(key=lambda f: (0 if f.path in ep_set else 1, sym_rank.get(f.path, 9999), f.path))
+
+    for idx, f_info in enumerate(code_files[:max_files], start=2):
+        fpath = f_info.path
+        full_path = (repo_dir / fpath).resolve()
+        if not full_path.is_file():
+            continue
+        total_lines = max(1, len(full_path.read_text(encoding="utf-8", errors="replace").splitlines()))
+        ch_id = f"ch{idx:02d}_{Path(fpath).stem}"
+        scenes: list[SceneSpec] = []
+        chunk_size = 75
+        part = 1
+        for start_l in range(1, total_lines + 1, chunk_size):
+            end_l = min(total_lines, start_l + chunk_size - 1)
+            part_tag = f" (Part {part})" if total_lines > chunk_size else ""
+            scenes.append(
+                SceneSpec(
+                    scene_id=f"{ch_id}_s{part:02d}",
+                    chapter_id=ch_id,
+                    title=f"{Path(fpath).name}{part_tag}",
+                    learning_objective=f"Walk through {fpath} lines {start_l}-{end_l} in detail.",
+                    renderer="remotion_code",
+                    scene_kind="code_walkthrough",
+                    narration_script=f"Let's inspect {fpath}, lines {start_l} to {end_l}.",
+                    evidence=[
+                        EvidenceRef(
+                            file_path=fpath,
+                            start_line=start_l,
+                            end_line=end_l,
+                            verified_static=True,
+                        )
+                    ],
+                    visual_brief={"style": "remotion_code", "mode": "code_editor", "file_path": fpath},
+                )
+            )
+            part += 1
+        chapters.append(
+            ChapterPlan(
+                chapter_id=ch_id,
+                order=idx,
+                title=f"Deep Dive: {fpath}",
+                summary=f"Line-by-line walkthrough of {fpath} ({total_lines} lines).",
+                scenes=scenes,
+            )
+        )
+
+    chapters.append(_build_contribute_chapter(kb, order=len(chapters) + 1))
+    chapters = _inject_prerequisites(chapters, kb)
+    return CoursePlan(
+        project_name=kb.project_name,
+        repo_url=kb.repo_url,
+        commit_sha=kb.commit_sha,
+        title=f"{kb.project_name} — Full Repository Course",
+        overview_summary=f"Full-repository deep-dive course for {kb.project_name}.",
+        chapters=chapters,
+    )
+
+
 def build_course_plan(
     kb: RepoKnowledgeBase,
     repo_dir: Path,
     output_dir: str | Path = "output",
     max_chapters: int = 4,
     use_llm: bool = True,
+    full_course: bool = False,
 ) -> CoursePlan:
     """Generate and save `output/<project_name>/course_plan.json`."""
     has_key = bool(os.getenv("LLM_API_KEY") or os.getenv("LLM_BASE_URL"))
 
-    if use_llm and has_key:
+    if full_course:
+        plan = _build_full_course_plan(kb, repo_dir)
+    elif use_llm and has_key:
         plan = _run_coro(_plan_chapters_with_llm(kb, repo_dir, max_chapters))
         plan = _run_coro(_enrich_with_llm(plan, kb, repo_dir))
     else:

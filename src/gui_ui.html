@@ -195,6 +195,7 @@
         </div>
 
         <div class="checks">
+          <label><input id="fullCourse" type="checkbox" /> Full-Repo Course (All Files)</label>
           <label><input id="skipVlm" type="checkbox" /> Skip VLM Check</label>
           <label><input id="noLlm" type="checkbox" /> Deterministic (No LLM)</label>
         </div>
@@ -307,6 +308,7 @@
           output_dir: document.getElementById('outputInput').value.trim() || 'output',
           skip_vlm: document.getElementById('skipVlm').checked,
           no_llm: document.getElementById('noLlm').checked,
+          full_course: document.getElementById('fullCourse').checked,
         }),
       });
       if (!r.ok) {
