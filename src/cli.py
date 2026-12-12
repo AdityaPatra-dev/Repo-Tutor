@@ -60,8 +60,6 @@ async def _run_pipeline(
         use_llm=not no_llm,
         full_course=full_course,
     )
-        use_llm=not no_llm,
-    )
     report = validate_course_plan(plan, repo_dir)
     console.print(
         f"  Evidence check: {report.verified_count}/{report.total_refs} verified "
