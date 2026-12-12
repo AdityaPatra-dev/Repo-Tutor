@@ -35,6 +35,13 @@ export interface ArchEdgeSpec {
   label?: string;
 }
 
+export interface ArchSubEvent {
+  startFrame: number;
+  endFrame: number;
+  activeNodes?: string[];
+  activeEdges?: string[];
+}
+
 export interface ArchStep {
   startFrame: number;
   endFrame: number;
@@ -42,6 +49,7 @@ export interface ArchStep {
   activeNodes: string[];
   activeEdges: string[];
   cameraFocus?: "overview" | string; // "overview" or a node id
+  subEvents?: ArchSubEvent[];
 }
 
 export interface ArchFlowProps {
@@ -181,6 +189,15 @@ export const ArchFlowScene: React.FC<ArchFlowProps> = ({
     steps.findIndex((s) => frame >= s.startFrame && frame <= s.endFrame)
   );
   const step = steps[activeIdx] ?? steps[0];
+  const activeSub = step.subEvents?.find((e) => frame >= e.startFrame && frame <= e.endFrame);
+  const stepActiveNodes =
+    activeSub?.activeNodes && activeSub.activeNodes.length > 0
+      ? activeSub.activeNodes
+      : step.activeNodes;
+  const stepActiveEdges =
+    activeSub?.activeEdges && activeSub.activeEdges.length > 0
+      ? activeSub.activeEdges
+      : step.activeEdges;
   const prevStep = steps[Math.max(0, activeIdx - 1)];
   const stepAge = Math.max(0, frame - step.startFrame);
 
@@ -277,12 +294,12 @@ export const ArchFlowScene: React.FC<ArchFlowProps> = ({
               {edges.map((e) => {
                 const geom = layout.edges[e.id];
                 if (!geom) return null;
-                const isActive = step.activeEdges.includes(e.id);
+                const isActive = stepActiveEdges.includes(e.id);
                 const len = getLength(geom.path);
                 const pt = isActive ? getPointAtLength(geom.path, len * packetT) : null;
 
                 return (
-                  <g key={e.id} opacity={step.activeEdges.length === 0 || isActive ? 1 : 0.25}>
+                  <g key={e.id} opacity={stepActiveEdges.length === 0 || isActive ? 1 : 0.25}>
                     <path
                       d={geom.path}
                       fill="none"
@@ -314,9 +331,9 @@ export const ArchFlowScene: React.FC<ArchFlowProps> = ({
             {nodes.map((n) => {
               const box = layout.nodes[n.id];
               if (!box) return null;
-              const isActive = step.activeNodes.length === 0 || step.activeNodes.includes(n.id);
+              const isActive = stepActiveNodes.length === 0 || stepActiveNodes.includes(n.id);
               const accent = n.accent ?? COLORS.input;
-              const isPrimaryFocus = step.cameraFocus === n.id || step.activeNodes.includes(n.id);
+              const isPrimaryFocus = step.cameraFocus === n.id || stepActiveNodes.includes(n.id);
 
               return (
                 <div

@@ -27,6 +27,7 @@ from src.curriculum.v2_schema import (
     RepoIntroStepV2,
     RepoTreeItemV2,
     StateEntryV2,
+    TimelineSubEventV2,
     validate_direction,
 )
 
@@ -106,6 +107,51 @@ def _shorten_caption(text: str, limit: int = 165) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 3].rsplit(" ", 1)[0] + "..."
+
+
+def _build_execution_sub_events(
+    start_f: int,
+    end_f: int,
+    highlight_lines: list[int],
+) -> list[TimelineSubEventV2]:
+    """Subdivide multi-line steps (>= 2s) into smooth ~1.5s progressive line highlights."""
+    span = end_f - start_f + 1
+    if span < 60 or len(highlight_lines) < 2:
+        return []
+    count = min(len(highlight_lines), max(2, span // 45))
+    sub_len = span // count
+    subs: list[TimelineSubEventV2] = []
+    for idx in range(count):
+        s = start_f + idx * sub_len
+        e = end_f if idx == count - 1 else (s + sub_len - 1)
+        lo = (idx * len(highlight_lines)) // count
+        hi = ((idx + 1) * len(highlight_lines)) // count
+        chunk = highlight_lines[lo:max(lo + 1, hi)]
+        subs.append(TimelineSubEventV2(startFrame=s, endFrame=e, highlightLines=chunk))
+    return subs
+
+
+def _build_arch_sub_events(
+    start_f: int,
+    end_f: int,
+    active_nodes: list[str],
+    active_edges: list[str],
+) -> list[TimelineSubEventV2]:
+    """Subdivide multi-node/edge arch steps (>= 2s) into progressive pulses."""
+    span = end_f - start_f + 1
+    items = max(len(active_nodes), len(active_edges))
+    if span < 60 or items < 2:
+        return []
+    count = min(items, max(2, span // 45))
+    sub_len = span // count
+    subs: list[TimelineSubEventV2] = []
+    for idx in range(count):
+        s = start_f + idx * sub_len
+        e = end_f if idx == count - 1 else (s + sub_len - 1)
+        n_slice = [active_nodes[idx % len(active_nodes)]] if active_nodes else []
+        e_slice = [active_edges[idx % len(active_edges)]] if active_edges else []
+        subs.append(TimelineSubEventV2(startFrame=s, endFrame=e, activeNodes=n_slice, activeEdges=e_slice))
+    return subs
 
 
 def build_deterministic_direction(
@@ -242,6 +288,12 @@ def build_deterministic_direction(
                     activeNodes=[str(n) for n in (segs[i].get("active_nodes") or [])],
                     activeEdges=[str(e) for e in (segs[i].get("active_edges") or [])],
                     cameraFocus=str(segs[i].get("camera_focus") or "overview"),
+                    subEvents=_build_arch_sub_events(
+                        windows[i][0],
+                        windows[i][1],
+                        [str(n) for n in (segs[i].get("active_nodes") or [])],
+                        [str(e) for e in (segs[i].get("active_edges") or [])],
+                    ),
                 )
                 for i in range(len(segs))
             ]
@@ -277,11 +329,12 @@ def build_deterministic_direction(
                     )
                     for e in (seg.get("output_entries") or [])[:4]
                 ]
+                hl = [int(x) for x in (seg.get("highlight_lines") or [1])]
                 exec_steps.append(
                     ExecutionStepV2(
                         startFrame=windows[i][0],
                         endFrame=windows[i][1],
-                        highlightLines=[int(x) for x in (seg.get("highlight_lines") or [1])],
+                        highlightLines=hl,
                         caption=windows[i][2],
                         focusTarget=seg.get("focus_target", "overview") if seg.get("focus_target") in ("overview", "code", "state") else "overview",
                         edgeLabel=str(seg.get("edge_label") or f"step {i + 1}")[:22],
@@ -289,6 +342,7 @@ def build_deterministic_direction(
                         outputLabel=str(seg.get("output_label") or "EFFECT / RETURN")[:28],
                         inputEntries=in_entries or [StateEntryV2(key="file", value=ev.file_path, status="read")],
                         outputEntries=out_entries or [StateEntryV2(key="lines", value=str(seg.get("highlight_lines")), status="added")],
+                        subEvents=_build_execution_sub_events(windows[i][0], windows[i][1], hl),
                     )
                 )
             return AnimationDirectionV2(

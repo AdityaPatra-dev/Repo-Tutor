@@ -26,6 +26,13 @@ export interface StateEntry {
   status?: "unchanged" | "read" | "added" | "updated";
 }
 
+export interface TimelineSubEvent {
+  startFrame: number;
+  endFrame: number;
+  highlightLines?: number[];
+  pulseKey?: string;
+}
+
 export interface ExecutionStep {
   startFrame: number;
   endFrame: number;
@@ -37,6 +44,7 @@ export interface ExecutionStep {
   outputLabel?: string;
   inputEntries: StateEntry[];
   outputEntries: StateEntry[];
+  subEvents?: TimelineSubEvent[];
 }
 
 export interface ExecutionTraceProps {
@@ -99,6 +107,11 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
     steps.findIndex((s) => frame >= s.startFrame && frame <= s.endFrame)
   );
   const step = steps[activeIdx] ?? steps[0];
+  const activeSub = step.subEvents?.find((e) => frame >= e.startFrame && frame <= e.endFrame);
+  const activeHighlightLines =
+    activeSub?.highlightLines && activeSub.highlightLines.length > 0
+      ? activeSub.highlightLines
+      : step.highlightLines;
   const stepAge = Math.max(0, frame - step.startFrame);
 
   // Purposeful camera framing: hold still on overview, gently emphasize code or state without clipping
@@ -146,7 +159,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
     hl.length > 0 ? hl.reduce((a, b) => a + b, 0) / hl.length : 1;
   const toScrollOffset = (centerLine: number) =>
     Math.min(maxScrollLines, Math.max(0, centerLine - VISIBLE_LINES * 0.45)) * LINE_HEIGHT_PX;
-  const targetScrollY = toScrollOffset(avgLine(step.highlightLines));
+  const targetScrollY = toScrollOffset(avgLine(activeHighlightLines));
   const prevScrollY = toScrollOffset(avgLine(prevStep ? prevStep.highlightLines : step.highlightLines));
   const scrollY =
     maxScrollLines === 0
@@ -227,7 +240,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
             <div style={{ transform: `translateY(-${scrollY}px)` }}>
             {lines.map((lineTokens, idx) => {
               const lineNo = idx + 1;
-              const isHighlighted = step.highlightLines.includes(lineNo);
+              const isHighlighted = activeHighlightLines.includes(lineNo);
               return (
                 <div
                   key={lineNo}

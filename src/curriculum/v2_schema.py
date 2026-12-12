@@ -109,6 +109,15 @@ class ArchEdgeV2(BaseModel):
     label: Optional[str] = None
 
 
+class TimelineSubEventV2(BaseModel):
+    startFrame: int = Field(ge=0)
+    endFrame: int = Field(gt=0)
+    highlightLines: list[int] = Field(default_factory=list)
+    activeNodes: list[str] = Field(default_factory=list)
+    activeEdges: list[str] = Field(default_factory=list)
+    pulseKey: Optional[str] = None
+
+
 class ArchStepV2(BaseModel):
     startFrame: int = Field(ge=0)
     endFrame: int = Field(gt=0)
@@ -116,6 +125,7 @@ class ArchStepV2(BaseModel):
     activeNodes: list[str] = Field(default_factory=list)
     activeEdges: list[str] = Field(default_factory=list)
     cameraFocus: Optional[str] = "overview"
+    subEvents: list[TimelineSubEventV2] = Field(default_factory=list)
 
 
 class ArchFlowPayload(BaseModel):
@@ -162,6 +172,7 @@ class ExecutionStepV2(BaseModel):
     outputLabel: Optional[str] = None
     inputEntries: list[StateEntryV2] = Field(default_factory=list)
     outputEntries: list[StateEntryV2] = Field(default_factory=list)
+    subEvents: list[TimelineSubEventV2] = Field(default_factory=list)
 
 
 class ExecutionTracePayload(BaseModel):
