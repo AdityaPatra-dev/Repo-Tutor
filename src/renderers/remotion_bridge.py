@@ -121,7 +121,7 @@ def run_remotion_render(
         "--image-format",
         "png",
         "--crf",
-        "16",
+        "10",
         "--overwrite",
     ]
     try:

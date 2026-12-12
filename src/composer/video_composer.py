@@ -27,7 +27,7 @@ def _pick_h264_encoder() -> list[str]:
         if "libx264" in out:
             return ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]
         if "libsvtav1" in out:
-            return ["-c:v", "libsvtav1", "-crf", "20", "-preset", "8", "-pix_fmt", "yuv420p"]
+            return ["-c:v", "libsvtav1", "-crf", "14", "-preset", "5", "-pix_fmt", "yuv420p"]
         if "libopenh264" in out:
             return ["-c:v", "libopenh264", "-b:v", "8M"]
     except Exception:
@@ -36,10 +36,26 @@ def _pick_h264_encoder() -> list[str]:
 
 
 def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subtitle_path: Path = None) -> None:
-    """Mux video and audio at 1920x1080@30fps + AAC, padding in seconds if video is shorter."""
-    vf_filter = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p"
+    """Mux video and audio at 1920x1080@30fps + AAC, stream-copying video when no padding is needed."""
     audio_ms = _probe_duration_ms(audio_path)
     video_ms = _probe_duration_ms(video_path)
+    if video_ms >= audio_ms - 100 and video_ms > 0:
+        # Zero re-encoding loss: keep Remotion's crisp CRF-10 H.264 stream intact
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(video_path),
+            "-i", str(audio_path),
+            "-c:v", "copy",
+            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-t", f"{audio_ms / 1000.0:.3f}",
+            str(output_path),
+        ]
+        run_ffmpeg(cmd, f"Muxed (copy) {video_path.name} + {audio_path.name}")
+        return
+
+    vf_filter = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p"
     if video_ms < audio_ms:
         diff_sec = (audio_ms - video_ms) / 1000.0
         vf_filter = f"tpad=stop_mode=clone:stop_duration={diff_sec:.3f},{vf_filter}"

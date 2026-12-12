@@ -217,7 +217,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                   />
                 ))}
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", fontSize: 13, fontFamily: FONT_FAMILY.mono }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", fontSize: 15, fontFamily: FONT_FAMILY.mono }}>
                 {languageBreakdown.map((lang) => (
                   <div key={lang.name} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: lang.color }} />
@@ -333,7 +333,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                     <span
                       style={{
                         fontFamily: FONT_FAMILY.mono,
-                        fontSize: 16,
+                        fontSize: 18,
                         color: COLORS.textPrimary,
                         whiteSpace: "nowrap",
                         overflow: "hidden",
@@ -348,9 +348,9 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                       <span
                         style={{
                           fontFamily: FONT_FAMILY.mono,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: 600,
-                          padding: "2px 7px",
+                          padding: "3px 8px",
                           borderRadius: 5,
                           backgroundColor: `${COLORS.input}1A`,
                           border: `1px solid ${COLORS.input}44`,
@@ -362,7 +362,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                     )}
                     <span
                       style={{
-                        fontSize: 14,
+                        fontSize: 15,
                         color: isActive ? COLORS.textPrimary : COLORS.textMuted,
                         whiteSpace: "nowrap",
                       }}
@@ -417,7 +417,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                             <span
                               style={{
                                 fontFamily: FONT_FAMILY.mono,
-                                fontSize: 14,
+                                fontSize: 15,
                                 color: COLORS.textPrimary,
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
@@ -427,7 +427,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                               {child.path}
                             </span>
                           </div>
-                          <span style={{ fontSize: 12, color: COLORS.textSecondary, whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: 13, color: COLORS.textSecondary, whiteSpace: "nowrap" }}>
                             {child.role}
                           </span>
                         </div>
