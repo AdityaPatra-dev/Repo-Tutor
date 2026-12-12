@@ -304,42 +304,73 @@ async def synthesize_segmented_audio(
     output_mp3: Path,
     voice: str = "en-US-AndrewNeural",
     fps: int = 30,
-) -> tuple[list[tuple[int, int]], int]:
+) -> tuple[list[tuple[int, int]], int, list[WordTiming]]:
     """
-    Synthesize each narration segment separately, measure exact durations via ffprobe,
-    and concatenate into output_mp3 so visual segment boundaries match audio to the frame.
-    Returns ([(start_frame, end_frame), ...], total_duration_ms).
+    Synthesize each narration segment separately, decode to WAV to measure exact
+    sample-accurate durations (zero MP3 frame-padding drift), concatenate losslessly,
+    and encode output_mp3 once. Also captures WordBoundary timings for segment 0.
+    Returns ([(start_frame, end_frame), ...], total_duration_ms, seg0_words).
     """
     import subprocess
     import tempfile
+    import wave
 
     if not segments:
-        return [], 0
+        return [], 0, []
 
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
     durations_ms: list[int] = []
+    seg0_words: list[WordTiming] = []
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        part_paths: list[Path] = []
+        wav_paths: list[Path] = []
         for idx, text in enumerate(segments):
-            part = tmp_dir / f"seg_{idx:02d}.mp3"
-            comm = Communicate(text.strip() or ".", voice)
-            await comm.save(str(part))
-            probe = subprocess.run(
-                [
-                    "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                    "-of", "default=noprint_wrappers=1:nokey=1", str(part),
-                ],
-                capture_output=True, text=True, check=True,
+            part_mp3 = tmp_dir / f"seg_{idx:02d}.mp3"
+            part_wav = tmp_dir / f"seg_{idx:02d}.wav"
+            if idx == 0:
+                try:
+                    comm = Communicate(text.strip() or ".", voice, boundary="WordBoundary")
+                except TypeError:
+                    comm = Communicate(text.strip() or ".", voice)
+                audio_chunks: list[bytes] = []
+                async for chunk in comm.stream():
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get("type") == "audio" and chunk.get("data"):
+                        audio_chunks.append(chunk["data"])
+                    elif chunk.get("type") == "WordBoundary":
+                        off = int(chunk.get("offset", 0))
+                        dur = int(chunk.get("duration", 0))
+                        w_txt = "".join(
+                            ch for ch in " ".join(str(chunk.get("text", "")).split())
+                            if ch.isalnum() or ch.isspace()
+                        )
+                        seg0_words.append(
+                            WordTiming(
+                                word=w_txt,
+                                start_ms=math.floor(off / 10_000),
+                                end_ms=math.floor((off + dur) / 10_000),
+                            )
+                        )
+                part_mp3.write_bytes(b"".join(audio_chunks))
+            else:
+                comm = Communicate(text.strip() or ".", voice)
+                await comm.save(str(part_mp3))
+
+            # Decode to 44.1kHz stereo WAV to eliminate MP3 encoder padding drift
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(part_mp3), "-ar", "44100", "-ac", "2", str(part_wav)],
+                capture_output=True, check=True,
             )
-            dur_ms = max(300, int(round(float(probe.stdout.strip()) * 1000)))
+            with wave.open(str(part_wav), "rb") as wf:
+                dur_ms = max(250, int(round(wf.getnframes() / wf.getframerate() * 1000)))
             durations_ms.append(dur_ms)
-            part_paths.append(part)
+            wav_paths.append(part_wav)
 
         concat_txt = tmp_dir / "concat.txt"
         concat_txt.write_text(
-            "\n".join(f"file '{p.as_posix()}'" for p in part_paths),
+            "\n".join(f"file '{p.as_posix()}'" for p in wav_paths),
             encoding="utf-8",
         )
         subprocess.run(
@@ -359,7 +390,7 @@ async def synthesize_segmented_audio(
         cum_ms += dur
         end_f = total_frames - 1 if idx == len(durations_ms) - 1 else max(start_f, ms_to_frame(cum_ms, fps) - 1)
         windows.append((start_f, end_f))
-    return windows, total_ms
+    return windows, total_ms, seg0_words
 
     trigger_word_clean = ' '.join(trigger_word.split()).lower()
     trigger_word_stripped = ''.join(ch for ch in trigger_word_clean if ch.isalnum() or ch.isspace())
@@ -498,42 +529,73 @@ async def synthesize_segmented_audio(
     output_mp3: Path,
     voice: str = "en-US-AndrewNeural",
     fps: int = 30,
-) -> tuple[list[tuple[int, int]], int]:
+) -> tuple[list[tuple[int, int]], int, list[WordTiming]]:
     """
-    Synthesize each narration segment separately, measure exact durations via ffprobe,
-    and concatenate into output_mp3 so visual segment boundaries match audio to the frame.
-    Returns ([(start_frame, end_frame), ...], total_duration_ms).
+    Synthesize each narration segment separately, decode to WAV to measure exact
+    sample-accurate durations (zero MP3 frame-padding drift), concatenate losslessly,
+    and encode output_mp3 once. Also captures WordBoundary timings for segment 0.
+    Returns ([(start_frame, end_frame), ...], total_duration_ms, seg0_words).
     """
     import subprocess
     import tempfile
+    import wave
 
     if not segments:
-        return [], 0
+        return [], 0, []
 
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
     durations_ms: list[int] = []
+    seg0_words: list[WordTiming] = []
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        part_paths: list[Path] = []
+        wav_paths: list[Path] = []
         for idx, text in enumerate(segments):
-            part = tmp_dir / f"seg_{idx:02d}.mp3"
-            comm = Communicate(text.strip() or ".", voice)
-            await comm.save(str(part))
-            probe = subprocess.run(
-                [
-                    "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                    "-of", "default=noprint_wrappers=1:nokey=1", str(part),
-                ],
-                capture_output=True, text=True, check=True,
+            part_mp3 = tmp_dir / f"seg_{idx:02d}.mp3"
+            part_wav = tmp_dir / f"seg_{idx:02d}.wav"
+            if idx == 0:
+                try:
+                    comm = Communicate(text.strip() or ".", voice, boundary="WordBoundary")
+                except TypeError:
+                    comm = Communicate(text.strip() or ".", voice)
+                audio_chunks: list[bytes] = []
+                async for chunk in comm.stream():
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get("type") == "audio" and chunk.get("data"):
+                        audio_chunks.append(chunk["data"])
+                    elif chunk.get("type") == "WordBoundary":
+                        off = int(chunk.get("offset", 0))
+                        dur = int(chunk.get("duration", 0))
+                        w_txt = "".join(
+                            ch for ch in " ".join(str(chunk.get("text", "")).split())
+                            if ch.isalnum() or ch.isspace()
+                        )
+                        seg0_words.append(
+                            WordTiming(
+                                word=w_txt,
+                                start_ms=math.floor(off / 10_000),
+                                end_ms=math.floor((off + dur) / 10_000),
+                            )
+                        )
+                part_mp3.write_bytes(b"".join(audio_chunks))
+            else:
+                comm = Communicate(text.strip() or ".", voice)
+                await comm.save(str(part_mp3))
+
+            # Decode to 44.1kHz stereo WAV to eliminate MP3 encoder padding drift
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(part_mp3), "-ar", "44100", "-ac", "2", str(part_wav)],
+                capture_output=True, check=True,
             )
-            dur_ms = max(300, int(round(float(probe.stdout.strip()) * 1000)))
+            with wave.open(str(part_wav), "rb") as wf:
+                dur_ms = max(250, int(round(wf.getnframes() / wf.getframerate() * 1000)))
             durations_ms.append(dur_ms)
-            part_paths.append(part)
+            wav_paths.append(part_wav)
 
         concat_txt = tmp_dir / "concat.txt"
         concat_txt.write_text(
-            "\n".join(f"file '{p.as_posix()}'" for p in part_paths),
+            "\n".join(f"file '{p.as_posix()}'" for p in wav_paths),
             encoding="utf-8",
         )
         subprocess.run(
@@ -553,4 +615,4 @@ async def synthesize_segmented_audio(
         cum_ms += dur
         end_f = total_frames - 1 if idx == len(durations_ms) - 1 else max(start_f, ms_to_frame(cum_ms, fps) - 1)
         windows.append((start_f, end_f))
-    return windows, total_ms
+    return windows, total_ms, seg0_words

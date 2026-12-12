@@ -75,6 +75,7 @@ async def _run_pipeline(
 
     timing_tracks: dict[str, SceneTimingTrack] = {}
     segment_windows_map: dict[str, list[tuple[int, int]]] = {}
+    seg0_words_map: dict[str, list[WordTiming]] = {}
     if v2:
         console.print("[bold cyan]Phase 4B (V2):[/bold cyan] Capturing frame-exact audio timings...")
         audio_dir = project_out / "audio"
@@ -88,8 +89,9 @@ async def _run_pipeline(
                     seg_texts = [str(s["spoken_text"]) for s in codesigned["segments"] if s.get("spoken_text")]
                     if seg_texts:
                         try:
-                            wins, tot_ms = await synthesize_segmented_audio(seg_texts, mp3_path)
+                            wins, tot_ms, s0_words = await synthesize_segmented_audio(seg_texts, mp3_path)
                             segment_windows_map[scene.scene_id] = wins
+                            seg0_words_map[scene.scene_id] = s0_words
                             scene.duration_sec = tot_ms / 1000.0
                             console.print(f"  ✓ {scene.scene_id}: {len(wins)} exact audio segments ({tot_ms}ms)")
                             continue
@@ -117,6 +119,7 @@ async def _run_pipeline(
                     repo_dir,
                     timing_track=timing_tracks.get(scene.scene_id),
                     segment_windows=segment_windows_map.get(scene.scene_id),
+                    seg0_words=seg0_words_map.get(scene.scene_id),
                 )
                 qa = audit_direction(direction, repo_dir=repo_dir)
                 if not qa.passed:

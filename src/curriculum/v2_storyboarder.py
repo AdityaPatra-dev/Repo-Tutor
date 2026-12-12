@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-from src.audio.word_sync import SceneTimingTrack, VisualCue, resolve_cues_to_events
+from src.audio.word_sync import SceneTimingTrack, VisualCue, WordTiming, resolve_cues_to_events, resolve_word_trigger_frame
 from src.config import SceneSpec
 from src.curriculum.v2_schema import (
     AnimationDirectionV2,
@@ -114,6 +114,7 @@ def build_deterministic_direction(
     fps: int = 30,
     timing_track: Optional[SceneTimingTrack] = None,
     segment_windows: Optional[list[tuple[int, int]]] = None,
+    seg0_words: Optional[list[WordTiming]] = None,
 ) -> AnimationDirectionV2:
     """
     Build a guaranteed-valid AnimationDirectionV2 from a SceneSpec and repo_dir
@@ -146,7 +147,17 @@ def build_deterministic_direction(
             )
             for i, seg in enumerate(segs)
         ]
-        if timing_track and cues:
+        if segment_windows and len(segment_windows) == len(segs):
+            windows = [
+                (
+                    segment_windows[i][0],
+                    segment_windows[i][1],
+                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
+                )
+                for i in range(len(segs))
+            ]
+            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
+        elif timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             windows = [(ev_t.start_frame, ev_t.end_frame, ev_t.caption) for ev_t in timed]
@@ -181,6 +192,22 @@ def build_deterministic_direction(
                 )
                 for i in range(len(segs))
             ]
+            raw_badges = list(scene.visual_brief.get("tech_stack_icons") or [])
+            if seg0_words and raw_badges:
+                seg0_track = SceneTimingTrack(scene_id=scene.scene_id, fps=fps, duration_ms=0, words=seg0_words)
+                resolved_badges = []
+                for b_idx, b in enumerate(raw_badges):
+                    tf = resolve_word_trigger_frame(seg0_track, str(b.get("name", "")))
+                    resolved_badges.append({
+                        "name": b["name"],
+                        "iconUri": b.get("iconUri"),
+                        "triggerFrame": tf if tf is not None else (15 + b_idx * 12),
+                    })
+            else:
+                resolved_badges = [
+                    {"name": b["name"], "iconUri": b.get("iconUri"), "triggerFrame": 15 + b_idx * 12}
+                    for b_idx, b in enumerate(raw_badges)
+                ]
             return AnimationDirectionV2(
                 sceneId=scene.scene_id,
                 primitive="repo_intro",
@@ -195,7 +222,8 @@ def build_deterministic_direction(
                     repoUrl=repo_url,
                     previewImageUrl=_github_opengraph_url(repo_url),
                     techStack=list(scene.visual_brief.get("tech_stack") or []),
-                    techStackIcons=list(scene.visual_brief.get("tech_stack_icons") or []),
+                    techStackIcons=resolved_badges,
+                    languageBreakdown=list(scene.visual_brief.get("language_breakdown") or []),
                     cliCommand=cli_cmd,
                     caption=windows[0][2],
                     treeItems=tree_items,
@@ -314,7 +342,17 @@ def build_deterministic_direction(
             for idx, item in enumerate(tree_items)
             if item.depth == 0
         ]
-        if timing_track and cues:
+        if segment_windows and len(segment_windows) == len(segs):
+            windows = [
+                (
+                    segment_windows[i][0],
+                    segment_windows[i][1],
+                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
+                )
+                for i in range(len(segs))
+            ]
+            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
+        elif timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             intro_steps = [

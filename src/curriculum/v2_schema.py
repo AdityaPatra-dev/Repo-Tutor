@@ -64,6 +64,13 @@ class RepoTreeItemV2(BaseModel):
 class TechBadgeV2(BaseModel):
     name: str
     iconUri: Optional[str] = None
+    triggerFrame: int = 0
+
+
+class LanguageShareV2(BaseModel):
+    name: str
+    percent: float
+    color: str
 
 
 class RepoIntroStepV2(BaseModel):
@@ -80,6 +87,7 @@ class RepoIntroPayload(BaseModel):
     previewImageUrl: Optional[str] = None
     techStack: list[str] = Field(default_factory=list)
     techStackIcons: list[TechBadgeV2] = Field(default_factory=list)
+    languageBreakdown: list[LanguageShareV2] = Field(default_factory=list)
     cliCommand: str
     caption: str
     treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=16)

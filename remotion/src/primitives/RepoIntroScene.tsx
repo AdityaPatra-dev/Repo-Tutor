@@ -36,7 +36,8 @@ export interface RepoIntroProps {
   repoUrl?: string;
   previewImageUrl?: string;
   techStack?: string[];
-  techStackIcons?: { name: string; iconUri?: string }[];
+  techStackIcons?: { name: string; iconUri?: string; triggerFrame?: number }[];
+  languageBreakdown?: { name: string; percent: number; color: string }[];
   provenance: ProvenanceTag;
   cliCommand: string;
   treeItems: RepoTreeItem[];
@@ -51,6 +52,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
   previewImageUrl,
   techStack,
   techStackIcons,
+  languageBreakdown,
   provenance,
   cliCommand,
   treeItems,
@@ -81,7 +83,14 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
   const badges =
     techStackIcons && techStackIcons.length > 0
       ? techStackIcons
-      : (techStack || []).map((name) => ({ name, iconUri: undefined }));
+      : (techStack || []).map((name, i) => ({ name, iconUri: undefined, triggerFrame: 15 + i * 12 }));
+
+  const lastBadgeFrame = badges.reduce((mx, b) => Math.max(mx, b.triggerFrame ?? 15), 24);
+  const langBarReveal = spring({
+    frame: Math.max(0, frame - lastBadgeFrame - 12),
+    fps,
+    config: SPRING_PRESETS.smooth,
+  });
 
   return (
     <StageShell
@@ -136,40 +145,87 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
           </div>
 
           {badges.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               {badges.slice(0, 6).map((badge, bIdx) => {
+                const startF = badge.triggerFrame ?? 15 + bIdx * 12;
                 const pillPop = spring({
-                  frame: Math.max(0, frame - 14 - bIdx * 8),
+                  frame: Math.max(0, frame - startF),
                   fps,
                   config: SPRING_PRESETS.snappy,
                 });
+                if (frame < startF) return null;
                 return (
                   <div
                     key={badge.name}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 8,
+                      gap: 10,
                       backgroundColor: COLORS.surfaceElevated,
-                      border: `1px solid ${COLORS.border}`,
-                      borderRadius: RADII.pill,
-                      padding: "6px 14px",
+                      border: `1.5px solid ${COLORS.borderActive}66`,
+                      borderRadius: RADII.md,
+                      padding: "10px 16px",
                       fontFamily: FONT_FAMILY.mono,
-                      fontSize: 14,
+                      fontSize: 16,
+                      fontWeight: 600,
                       color: COLORS.textPrimary,
+                      boxShadow: SHADOWS.card,
                       opacity: pillPop,
-                      transform: `scale(${interpolate(pillPop, [0, 1], [0.85, 1])})`,
+                      transform: `scale(${interpolate(pillPop, [0, 1], [0.7, 1])})`,
                     }}
                   >
                     {badge.iconUri ? (
-                      <Img src={badge.iconUri} style={{ width: 16, height: 16, objectFit: "contain" }} />
+                      <Img src={badge.iconUri} style={{ width: 26, height: 26, objectFit: "contain" }} />
                     ) : (
-                      <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: COLORS.input }} />
+                      <span style={{ width: 10, height: 10, borderRadius: 99, backgroundColor: COLORS.input }} />
                     )}
                     <span>{badge.name}</span>
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {languageBreakdown && languageBreakdown.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                opacity: langBarReveal,
+                transform: `translateY(${interpolate(langBarReveal, [0, 1], [8, 0])}px)`,
+              }}
+            >
+              <div
+                style={{
+                  height: 10,
+                  width: "100%",
+                  borderRadius: RADII.pill,
+                  overflow: "hidden",
+                  display: "flex",
+                  backgroundColor: COLORS.surfaceElevated,
+                }}
+              >
+                {languageBreakdown.map((lang) => (
+                  <div
+                    key={lang.name}
+                    style={{
+                      width: `${lang.percent}%`,
+                      height: "100%",
+                      backgroundColor: lang.color,
+                    }}
+                  />
+                ))}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", fontSize: 13, fontFamily: FONT_FAMILY.mono }}>
+                {languageBreakdown.map((lang) => (
+                  <div key={lang.name} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 99, backgroundColor: lang.color }} />
+                    <span style={{ color: COLORS.textPrimary, fontWeight: 600 }}>{lang.name}</span>
+                    <span style={{ color: COLORS.textSecondary }}>{lang.percent}%</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

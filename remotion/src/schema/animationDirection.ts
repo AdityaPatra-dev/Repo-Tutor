@@ -25,6 +25,13 @@ export interface RepoIntroStep {
 export interface TechBadge {
   name: string;
   iconUri?: string;
+  triggerFrame?: number;
+}
+
+export interface LanguageShare {
+  name: string;
+  percent: number;
+  color: string;
 }
 
 export interface RepoIntroPayload {
@@ -34,6 +41,7 @@ export interface RepoIntroPayload {
   previewImageUrl?: string;
   techStack?: string[];
   techStackIcons?: TechBadge[];
+  languageBreakdown?: LanguageShare[];
   cliCommand: string;
   caption: string;
   treeItems: RepoTreeItem[];

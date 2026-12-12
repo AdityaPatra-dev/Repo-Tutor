@@ -122,6 +122,34 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         {"name": t, "iconUri": resolve_icon_data_uri(t)}
         for t in (kb.tech_stack or [])[:6]
     ]
+
+    # Compute GitHub-style language percentages from source line counts
+    lang_colors = {
+        "python": "#3572A5",
+        "javascript": "#f1e05a",
+        "typescript": "#3178c6",
+        "java": "#b07219",
+        "shell": "#89e051",
+        "go": "#00ADD8",
+        "rust": "#dea584",
+        "cpp": "#f34b7d",
+        "c": "#555555",
+    }
+    lang_totals: dict[str, int] = {}
+    for f in kb.files:
+        lang = (f.language or "").lower()
+        if lang in ("", "text", "markdown", "yaml", "json"):
+            continue
+        lang_totals[lang] = lang_totals.get(lang, 0) + max(1, f.line_count)
+    total_loc = sum(lang_totals.values()) or 1
+    language_breakdown = [
+        {
+            "name": lang.capitalize() if lang != "javascript" else "JavaScript",
+            "percent": round(cnt * 100.0 / total_loc, 1),
+            "color": lang_colors.get(lang, "#8b949e"),
+        }
+        for lang, cnt in sorted(lang_totals.items(), key=lambda kv: -kv[1])[:5]
+    ]
     spoken_items = ", ".join(spoken_parts)
     tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
     ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
@@ -144,6 +172,7 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
             "repo_url": kb.repo_url,
             "tech_stack": kb.tech_stack,
             "tech_stack_icons": tech_stack_icons,
+            "language_breakdown": language_breakdown,
             "setup_commands": kb.setup_commands,
             "tree_items": top_entries,
         },
