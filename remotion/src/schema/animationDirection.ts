@@ -6,6 +6,8 @@ import type { ExecutionStep } from "../primitives/ExecutionTraceScene";
 import type { SequenceActor, SequenceMessage } from "../primitives/SequenceFlowScene";
 import type { MemoryStep } from "../primitives/MemoryStateScene";
 import type { RepoTreeItem } from "../primitives/RepoIntroScene";
+import type { TerminalDemoStep } from "../primitives/TerminalDemoScene";
+import type { DiffEvolutionStep } from "../primitives/DiffEvolutionScene";
 
 export type PrimitiveKind =
   | "repo_intro"
@@ -13,7 +15,9 @@ export type PrimitiveKind =
   | "magic_code"
   | "execution_trace"
   | "sequence_flow"
-  | "memory_state";
+  | "memory_state"
+  | "terminal_demo"
+  | "diff_evolution";
 
 export interface RepoIntroStep {
   startFrame: number;
@@ -76,6 +80,18 @@ export interface MemoryStatePayload {
   steps: MemoryStep[];
 }
 
+export interface TerminalDemoPayload {
+  shellLabel?: string;
+  steps: TerminalDemoStep[];
+}
+
+export interface DiffEvolutionPayload {
+  filePath: string;
+  beforeCode: string;
+  afterCode: string;
+  steps: DiffEvolutionStep[];
+}
+
 export interface AnimationDirectionV2 {
   schemaVersion: "2.0";
   sceneId: string;
@@ -91,7 +107,9 @@ export interface AnimationDirectionV2 {
     | MagicCodePayload
     | ExecutionTracePayload
     | SequenceFlowPayload
-    | MemoryStatePayload;
+    | MemoryStatePayload
+    | TerminalDemoPayload
+    | DiffEvolutionPayload;
 }
 
 export type { AssetKind };

@@ -7,6 +7,8 @@ import {
   MemoryStatePayload,
   RepoIntroPayload,
   SequenceFlowPayload,
+  TerminalDemoPayload,
+  DiffEvolutionPayload,
 } from "../schema/animationDirection";
 import { RepoIntroScene } from "../primitives/RepoIntroScene";
 import { ArchFlowScene } from "../primitives/ArchFlowScene";
@@ -14,6 +16,8 @@ import { MagicCodeScene } from "../primitives/MagicCodeScene";
 import { ExecutionTraceScene } from "../primitives/ExecutionTraceScene";
 import { SequenceFlowScene } from "../primitives/SequenceFlowScene";
 import { MemoryStateScene } from "../primitives/MemoryStateScene";
+import { TerminalDemoScene } from "../primitives/TerminalDemoScene";
+import { DiffEvolutionScene } from "../primitives/DiffEvolutionScene";
 
 export const V2SceneRouter: React.FC<AnimationDirectionV2> = (direction) => {
   switch (direction.primitive) {
@@ -93,6 +97,31 @@ export const V2SceneRouter: React.FC<AnimationDirectionV2> = (direction) => {
           title={direction.title}
           subtitle={direction.subtitle}
           provenance={direction.provenance}
+          steps={p.steps}
+        />
+      );
+    }
+    case "terminal_demo": {
+      const p = direction.payload as TerminalDemoPayload;
+      return (
+        <TerminalDemoScene
+          title={direction.title}
+          subtitle={direction.subtitle}
+          provenance={direction.provenance}
+          shellLabel={p.shellLabel}
+          steps={p.steps}
+        />
+      );
+    }
+    case "diff_evolution": {
+      const p = direction.payload as DiffEvolutionPayload;
+      return (
+        <DiffEvolutionScene
+          title={direction.title}
+          filePath={p.filePath}
+          provenance={direction.provenance}
+          beforeCode={p.beforeCode}
+          afterCode={p.afterCode}
           steps={p.steps}
         />
       );

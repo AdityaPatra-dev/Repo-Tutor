@@ -21,6 +21,8 @@ PrimitiveKind = Literal[
     "execution_trace",
     "sequence_flow",
     "memory_state",
+    "terminal_demo",
+    "diff_evolution",
 ]
 AssetKind = Literal[
     "server",
@@ -239,6 +241,36 @@ class MemoryStatePayload(BaseModel):
     steps: list[MemoryStepV2] = Field(min_length=1)
 
 
+class TerminalDemoStepV2(BaseModel):
+    startFrame: int = Field(ge=0)
+    endFrame: int = Field(gt=0)
+    command: str
+    outputLines: list[str] = Field(default_factory=list)
+    caption: str
+    status: Literal["ok", "running", "error"] = "ok"
+
+
+class TerminalDemoPayload(BaseModel):
+    shellLabel: Optional[str] = "$"
+    steps: list[TerminalDemoStepV2] = Field(min_length=1)
+
+
+class DiffEvolutionStepV2(BaseModel):
+    startFrame: int = Field(ge=0)
+    endFrame: int = Field(gt=0)
+    focusSide: Literal["before", "after", "split"] = "split"
+    highlightBeforeLines: list[int] = Field(default_factory=list)
+    highlightAfterLines: list[int] = Field(default_factory=list)
+    caption: str
+
+
+class DiffEvolutionPayload(BaseModel):
+    filePath: str
+    beforeCode: str
+    afterCode: str
+    steps: list[DiffEvolutionStepV2] = Field(min_length=1)
+
+
 class TimelineEventV2(BaseModel):
     id: str
     layer: Literal["camera", "code", "state", "data_flow", "caption"]
@@ -266,6 +298,8 @@ class AnimationDirectionV2(BaseModel):
         ExecutionTracePayload,
         SequenceFlowPayload,
         MemoryStatePayload,
+        TerminalDemoPayload,
+        DiffEvolutionPayload,
     ]
 
 
