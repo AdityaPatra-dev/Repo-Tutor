@@ -189,6 +189,14 @@
             <input id="chaptersInput" type="number" min="1" max="30" value="4" />
           </div>
           <div>
+            <label for="qualitySelect">Render Quality</label>
+            <select id="qualitySelect">
+              <option value="preview">Preview (720p Fast)</option>
+              <option value="balanced" selected>Balanced (1080p)</option>
+              <option value="studio">Studio (4K)</option>
+            </select>
+          </div>
+          <div>
             <label for="outputInput">Output Directory</label>
             <input id="outputInput" type="text" value="output" />
           </div>
@@ -309,6 +317,7 @@
           skip_vlm: document.getElementById('skipVlm').checked,
           no_llm: document.getElementById('noLlm').checked,
           full_course: document.getElementById('fullCourse').checked,
+          quality: document.getElementById('qualitySelect').value,
         }),
       });
       if (!r.ok) {

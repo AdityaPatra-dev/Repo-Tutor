@@ -102,18 +102,50 @@ def create_props_json(scene: SceneSpec, repo_dir: Path, video_dir: Path) -> Path
     return props_path
 
 
+QUALITY_PROFILES: dict[str, dict[str, str]] = {
+    "preview": {"scale": "0.667", "crf": "18", "label": "720p Preview"},
+    "balanced": {"scale": "1", "crf": "14", "label": "1080p Balanced"},
+    "studio": {"scale": "2", "crf": "8", "label": "4K Studio"},
+}
+
+
+def bundle_remotion(bundle_out: Path) -> Optional[Path]:
+    """Bundle Remotion once per course run so every scene reuses the same bundle."""
+    remotion_dir = Path(__file__).resolve().parent.parent.parent / "remotion"
+    bundle_out.mkdir(parents=True, exist_ok=True)
+    try:
+        res = subprocess.run(
+            ["npx", "remotion", "bundle", "src/index.ts", "--out-dir", str(bundle_out.resolve())],
+            cwd=str(remotion_dir),
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if res.returncode == 0 and (bundle_out / "index.html").is_file():
+            return bundle_out
+    except Exception:
+        pass
+    return None
+
+
 def run_remotion_render(
     props_path: Path,
     output_mp4: Path,
     composition_id: str = "RepoTutorScene",
+    quality: str = "balanced",
+    bundle_dir: Optional[Path] = None,
+    concurrency: Optional[int] = None,
+    timeout_sec: int = 300,
 ) -> Optional[Path]:
-    """Run `npx remotion render src/index.ts <composition_id>`."""
+    """Run `npx remotion render` using a pre-built bundle (if provided) and quality profile."""
     remotion_dir = Path(__file__).resolve().parent.parent.parent / "remotion"
+    profile = QUALITY_PROFILES.get(quality, QUALITY_PROFILES["balanced"])
+    entry = str(bundle_dir.resolve()) if (bundle_dir and (bundle_dir / "index.html").is_file()) else "src/index.ts"
     cmd = [
         "npx",
         "remotion",
         "render",
-        "src/index.ts",
+        entry,
         composition_id,
         str(output_mp4.resolve()),
         "--props",
@@ -121,18 +153,20 @@ def run_remotion_render(
         "--image-format",
         "png",
         "--scale",
-        "2",
+        profile["scale"],
         "--crf",
-        "8",
+        profile["crf"],
         "--overwrite",
     ]
+    if concurrency and concurrency > 0:
+        cmd.extend(["--concurrency", str(concurrency)])
     try:
         result = subprocess.run(
             cmd,
             cwd=str(remotion_dir),
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=max(300, timeout_sec),
         )
         if result.returncode != 0:
             print(f"Remotion render failed:\n{result.stderr[-800:]}")
@@ -174,6 +208,10 @@ async def render_remotion_scene(
 def render_v2_direction(
     direction: Any,
     out_dir: Path,
+    quality: str = "studio",
+    bundle_dir: Optional[Path] = None,
+    concurrency: Optional[int] = None,
+    max_retries: int = 2,
 ) -> Path:
     """Serialize a validated AnimationDirectionV2 and render via `RepoTutorV2Scene`."""
     video_dir = out_dir / "video"
@@ -181,8 +219,19 @@ def render_v2_direction(
     props_path = video_dir / f"{direction.sceneId}_v2_props.json"
     props_path.write_text(direction.model_dump_json(indent=2, by_alias=True), encoding="utf-8")
     output_mp4 = video_dir / f"{direction.sceneId}_v2.mp4"
-    rendered = run_remotion_render(props_path, output_mp4, composition_id="RepoTutorV2Scene")
-    if not rendered:
-        raise RuntimeError(f"Failed to render V2 scene {direction.sceneId}")
-    return rendered
+    est_timeout = max(300, int(getattr(direction, "durationFrames", 300) * 0.6))
+    for attempt in range(max_retries):
+        rendered = run_remotion_render(
+            props_path,
+            output_mp4,
+            composition_id="RepoTutorV2Scene",
+            quality=quality,
+            bundle_dir=bundle_dir,
+            concurrency=concurrency,
+            timeout_sec=est_timeout,
+        )
+        if rendered:
+            return rendered
+        print(f"V2 Remotion attempt {attempt + 1} failed for {direction.sceneId}, retrying...")
+    raise RuntimeError(f"Failed to render V2 scene {direction.sceneId} after {max_retries} attempts")
 

@@ -22,7 +22,7 @@ from src.curriculum.validator import validate_course_plan
 from src.ingest.pipeline import build_knowledge_base
 from src.qa.v2_qa import audit_direction, verify_rendered_mp4
 from src.renderers.manim_engine.engine import render_all_manim_scenes
-from src.renderers.remotion_bridge import render_remotion_scene, render_v2_direction
+from src.renderers.remotion_bridge import bundle_remotion, render_remotion_scene, render_v2_direction
 
 cli = typer.Typer(help="RepoTutor: Turn GitHub repositories into animated learning courses.")
 console = Console()
@@ -37,6 +37,8 @@ async def _run_pipeline(
     v2: bool = True,
     full_course: bool = False,
     resume: bool = True,
+    quality: str = "balanced",
+    concurrency: Optional[int] = None,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
     console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
@@ -116,7 +118,11 @@ async def _run_pipeline(
                     console.print(f"  [yellow]WordBoundary fallback ({scene.scene_id}):[/yellow] {exc}")
 
     if v2:
-        console.print("[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes...")
+        console.print(f"[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes (quality={quality})...")
+        import hashlib as _hashlib
+        bundle_dir = bundle_remotion(project_out / ".remotion_bundle")
+        if bundle_dir:
+            console.print("  ✓ Bundled Remotion once for scene reuse")
         for ch in plan.chapters:
             for scene in ch.scenes:
                 direction = build_deterministic_direction(
@@ -133,17 +139,26 @@ async def _run_pipeline(
                         f"geom={qa.geometric_errors} temp={qa.temporal_errors}"
                     )
                 cached_mp4 = project_out / "video" / f"{scene.scene_id}_v2.mp4"
-                cached_props = project_out / "video" / f"{scene.scene_id}_v2_props.json"
-                if resume and cached_mp4.is_file() and cached_props.is_file():
-                    import json as _json
+                hash_file = project_out / "video" / f"{scene.scene_id}_v2.hash"
+                scene_hash = _hashlib.sha256(
+                    f"{direction.model_dump_json(by_alias=True)}|{quality}".encode("utf-8")
+                ).hexdigest()
+                if resume and cached_mp4.is_file() and hash_file.is_file():
                     try:
-                        if _json.loads(cached_props.read_text(encoding="utf-8")) == direction.model_dump(by_alias=True):
+                        if hash_file.read_text(encoding="utf-8").strip() == scene_hash:
                             scene.video_path = str(cached_mp4.relative_to(project_out))
                             console.print(f"  ↻ Resumed [{direction.primitive}]: {cached_mp4.name}")
                             continue
                     except Exception:
                         pass
-                rendered = render_v2_direction(direction, project_out)
+                rendered = render_v2_direction(
+                    direction,
+                    project_out,
+                    quality=quality,
+                    bundle_dir=bundle_dir,
+                    concurrency=concurrency,
+                )
+                hash_file.write_text(scene_hash, encoding="utf-8")
                 scene.video_path = str(rendered.relative_to(project_out))
                 console.print(f"  ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
     else:
@@ -192,6 +207,8 @@ def generate(
     v2: bool = typer.Option(True, "--v2/--v1", help="Use V2 Remotion-first motion studio pipeline"),
     full_course: bool = typer.Option(False, "--full-course", help="Tour every core source file in depth"),
     resume: bool = typer.Option(True, "--resume/--no-resume", help="Reuse unchanged rendered scene checkpoints"),
+    quality: str = typer.Option("balanced", "--quality", help="Render quality profile: preview (720p), balanced (1080p), or studio (4K)"),
+    concurrency: Optional[int] = typer.Option(None, "--concurrency", help="Remotion browser render concurrency"),
 ) -> None:
     """Generate a RepoTutor course for a repository."""
     asyncio.run(
@@ -204,6 +221,8 @@ def generate(
             v2=v2,
             full_course=full_course,
             resume=resume,
+            quality=quality,
+            concurrency=concurrency,
         )
     )
 

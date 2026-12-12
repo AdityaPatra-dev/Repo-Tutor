@@ -1,7 +1,9 @@
 from pathlib import Path
 
 from src.composer.video_composer import _pick_h264_encoder
-from src.curriculum.planner import build_course_plan
+from src.curriculum.planner import _build_feature_journey_chapter, build_course_plan
+from src.curriculum.v2_storyboarder import _build_arch_sub_events, _build_execution_sub_events
+from src.renderers.remotion_bridge import QUALITY_PROFILES
 from src.curriculum.v2_schema import (
     AnimationDirectionV2,
     EvidenceRefV2,
@@ -79,3 +81,25 @@ def test_h264_encoder_prefers_fast_h264() -> None:
     enc = _pick_h264_encoder()
     assert enc[0] == "-c:v"
     assert enc[1] in ("h264_nvenc", "libx264", "libopenh264", "libsvtav1", "mpeg4")
+
+
+def test_timeline_sub_events_and_feature_journey() -> None:
+    exec_subs = _build_execution_sub_events(0, 179, [1, 2, 3, 4])
+    assert len(exec_subs) >= 2
+    assert exec_subs[0].startFrame == 0 and exec_subs[-1].endFrame == 179
+
+    arch_subs = _build_arch_sub_events(0, 149, ["n0", "n1"], ["e0", "e1"])
+    assert len(arch_subs) == 2
+
+    kb = RepoKnowledgeBase(
+        project_name="JourneyDemo",
+        repo_url="https://github.com/user/JourneyDemo",
+        commit_sha="deadbeef",
+        entry_points=["app.py"],
+        graph_edges=[("app.py", "worker.py", "calls"), ("worker.py", "db.py", "writes")],
+        files=[FileEntry(path="app.py", language="python", line_count=50, size_bytes=500)],
+    )
+    ch = _build_feature_journey_chapter(kb)
+    assert ch is not None
+    assert ch.scenes[0].scene_kind == "data_flow"
+    assert set(QUALITY_PROFILES.keys()) == {"preview", "balanced", "studio"}

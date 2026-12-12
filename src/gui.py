@@ -72,6 +72,7 @@ class JobManager:
         skip_vlm: bool = False,
         no_llm: bool = False,
         full_course: bool = False,
+        quality: str = "balanced",
     ) -> None:
         with self._lock:
             if self.proc is not None and self.proc.poll() is None:
@@ -99,6 +100,8 @@ class JobManager:
                 cmd.append("--no-llm")
             if full_course:
                 cmd.append("--full-course")
+            if quality in ("preview", "balanced", "studio"):
+                cmd.extend(["--quality", quality])
 
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
@@ -374,6 +377,7 @@ def make_handler(manager: JobManager, root_dir: Path = ROOT_DIR) -> type[BaseHTT
                         skip_vlm=bool(data.get("skip_vlm")),
                         no_llm=bool(data.get("no_llm")),
                         full_course=bool(data.get("full_course")),
+                        quality=str(data.get("quality") or "balanced"),
                     )
                     self._send_json(200, {"ok": True})
                 except Exception as exc:

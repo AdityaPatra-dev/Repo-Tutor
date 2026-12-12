@@ -20,25 +20,44 @@ def run_ffmpeg(cmd: List[str], description: str = "") -> None:
         print(f"✗ {description} failed: {e.stderr or e.stdout}")
         raise
 
-def _has_nvidia_gpu() -> bool:
+ENCODERS: dict[str, list[tuple[str, list[str]]]] = {
+    "h264": [
+        ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18", "-pix_fmt", "yuv420p"]),
+        ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]),
+        ("libopenh264", ["-c:v", "libopenh264", "-b:v", "12M", "-pix_fmt", "yuv420p"]),
+    ],
+    "av1": [
+        ("av1_nvenc", ["-c:v", "av1_nvenc", "-preset", "p4", "-cq", "22", "-pix_fmt", "yuv420p"]),
+        ("libsvtav1", ["-c:v", "libsvtav1", "-crf", "18", "-preset", "8", "-pix_fmt", "yuv420p"]),
+    ],
+}
+
+
+def _verify_encoder(args: list[str]) -> bool:
+    """Verify an encoder actually works on this machine with a 0.1s null encode."""
     try:
-        return subprocess.run(["nvidia-smi"], capture_output=True, check=False).returncode == 0
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1:r=30", *args, "-f", "null", "-"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        return res.returncode == 0
     except Exception:
         return False
 
 
-def _pick_h264_encoder() -> list[str]:
-    """Pick fastest high-quality H.264 encoder (NVENC -> libx264 -> libopenh264 -> fast SVT-AV1)."""
+def _pick_h264_encoder(codec: str = "h264") -> list[str]:
+    """Pick fastest verified encoder for requested codec ('h264' or 'av1')."""
     try:
         out = subprocess.run(["ffmpeg", "-encoders"], capture_output=True, text=True, check=True).stdout
-        if "h264_nvenc" in out and _has_nvidia_gpu():
-            return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18", "-pix_fmt", "yuv420p"]
-        if "libx264" in out:
-            return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-profile:v", "high", "-pix_fmt", "yuv420p"]
-        if "libopenh264" in out:
-            return ["-c:v", "libopenh264", "-b:v", "12M", "-pix_fmt", "yuv420p"]
-        if "libsvtav1" in out:
-            return ["-c:v", "libsvtav1", "-crf", "18", "-preset", "8", "-pix_fmt", "yuv420p"]
+        for name, flags in ENCODERS.get(codec, ENCODERS["h264"]):
+            if name in out and _verify_encoder(flags):
+                return flags
+        if codec != "h264":
+            for name, flags in ENCODERS["h264"]:
+                if name in out and _verify_encoder(flags):
+                    return flags
     except Exception:
         pass
     return ["-c:v", "mpeg4", "-q:v", "4"]
@@ -148,8 +167,13 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
         for p in input_paths:
             list_file.write(f"file '{p.resolve()}'\n")
         list_path = list_file.name
-    cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path, "-c", "copy", str(output_path)]
-    run_ffmpeg(cmd, f"Concatenated {len(input_paths)} videos")
+    cmd = [
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
+        "-vf", "fps=30,format=yuv420p", *_pick_h264_encoder(),
+        "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
+        str(output_path),
+    ]
+    run_ffmpeg(cmd, f"Concatenated (normalized) {len(input_paths)} videos")
     os.unlink(list_path)
 
 def _probe_duration_ms(video_path: Path) -> int:

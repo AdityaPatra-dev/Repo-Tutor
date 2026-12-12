@@ -575,10 +575,54 @@ _CODE_EXTS = {
 }
 
 
+def _build_feature_journey_chapter(kb: RepoKnowledgeBase, order: int = 2) -> Optional[ChapterPlan]:
+    """Build a cross-file Feature Journey chapter tracing entry points through graph edges."""
+    if not kb.graph_edges:
+        return None
+    journey_nodes = list(dict.fromkeys(
+        (kb.entry_points[:2] + [str(e[0]) for e in kb.graph_edges[:5]] + [str(e[1]) for e in kb.graph_edges[:5]])
+    ))[:6]
+    ev_refs = [
+        EvidenceRef(file_path=f, start_line=1, end_line=40, verified_static=True)
+        for f in (kb.entry_points[:2] or [f.path for f in kb.files[:2]])
+    ]
+    return ChapterPlan(
+        chapter_id="ch02_feature_journey",
+        order=order,
+        title=f"End-to-End Feature Journey in {kb.project_name}",
+        summary="How a live request or data flow travels across modules from entry point to output.",
+        scenes=[
+            SceneSpec(
+                scene_id="ch02_s01_feature_journey",
+                chapter_id="ch02_feature_journey",
+                title=f"Cross-File Execution Flow",
+                learning_objective=f"Trace how {', '.join(journey_nodes[:4])} collaborate at runtime.",
+                renderer="remotion_code",
+                scene_kind="data_flow",
+                narration_script=(
+                    f"Let's trace an end-to-end journey through {kb.project_name}, "
+                    f"starting at {journey_nodes[0]} and flowing across {', '.join(journey_nodes[1:4])}."
+                ),
+                evidence=ev_refs,
+                visual_brief={
+                    "style": "remocn",
+                    "diagram_type": "feature_journey",
+                    "nodes": journey_nodes,
+                    "edges": kb.graph_edges[:10],
+                },
+            )
+        ],
+    )
+
+
 def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: int = 40) -> CoursePlan:
     """Build an in-depth, file-by-file CoursePlan covering every core source file."""
     base = _build_deterministic_plan(kb, repo_dir, max_chapters=2)
     chapters: list[ChapterPlan] = [base.chapters[0]]  # Keep Overview / Architecture chapter 1
+
+    journey_ch = _build_feature_journey_chapter(kb, order=2)
+    if journey_ch is not None:
+        chapters.append(journey_ch)
 
     # Rank files: entry points first, then files with top symbols, then remaining code files
     ep_set = set(kb.entry_points)
@@ -590,7 +634,8 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
     ]
     code_files.sort(key=lambda f: (0 if f.path in ep_set else 1, sym_rank.get(f.path, 9999), f.path))
 
-    for idx, f_info in enumerate(code_files[:max_files], start=2):
+    start_order = len(chapters) + 1
+    for idx, f_info in enumerate(code_files[:max_files], start=start_order):
         fpath = f_info.path
         full_path = (repo_dir / fpath).resolve()
         if not full_path.is_file():
