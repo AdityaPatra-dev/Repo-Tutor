@@ -139,6 +139,8 @@ class ExecutionStepV2(BaseModel):
     caption: str
     focusTarget: Literal["overview", "code", "state"] = "overview"
     edgeLabel: Optional[str] = None
+    inputLabel: Optional[str] = None
+    outputLabel: Optional[str] = None
     inputEntries: list[StateEntryV2] = Field(default_factory=list)
     outputEntries: list[StateEntryV2] = Field(default_factory=list)
 

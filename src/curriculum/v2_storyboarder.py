@@ -114,6 +114,113 @@ def build_deterministic_direction(
         for e in (scene.evidence or [])
     ]
 
+    # -1. Co-designed LLM Storyboard (narration + matched visuals created together)
+    codesigned = scene.visual_brief.get("codesigned")
+    if isinstance(codesigned, dict) and codesigned.get("segments"):
+        segs = codesigned["segments"]
+        cues = [
+            VisualCue(
+                cue_id=f"cs_{i}",
+                spoken_text=str(seg.get("spoken_text", ""))[:60],
+                target_id=str(i),
+                caption=_shorten_caption(str(seg.get("caption") or seg.get("spoken_text") or scene.title)),
+                action="highlight",
+                lifecycle="persistent",
+                end_behavior="return_to_normal",
+            )
+            for i, seg in enumerate(segs)
+        ]
+        if timing_track and cues:
+            timed = resolve_cues_to_events(timing_track, cues, fps=fps)
+            duration_frames = max(duration_frames, timed[-1].end_frame + 1)
+            windows = [(ev_t.start_frame, ev_t.end_frame, ev_t.caption) for ev_t in timed]
+        else:
+            step_len = max(30, duration_frames // max(1, len(segs)))
+            windows = [
+                (
+                    i * step_len,
+                    duration_frames - 1 if i == len(segs) - 1 else (i + 1) * step_len - 1,
+                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
+                )
+                for i in range(len(segs))
+            ]
+
+        if codesigned.get("mode") == "arch_flow" and codesigned.get("nodes"):
+            nodes = [ArchNodeV2.model_validate(n) for n in codesigned["nodes"]]
+            edges = [ArchEdgeV2.model_validate(e) for e in (codesigned.get("edges") or [])]
+            arch_steps = [
+                ArchStepV2(
+                    startFrame=windows[i][0],
+                    endFrame=windows[i][1],
+                    caption=windows[i][2],
+                    activeNodes=[str(n) for n in (segs[i].get("active_nodes") or [])],
+                    activeEdges=[str(e) for e in (segs[i].get("active_edges") or [])],
+                    cameraFocus=str(segs[i].get("camera_focus") or "overview"),
+                )
+                for i in range(len(segs))
+            ]
+            return AnimationDirectionV2(
+                sceneId=scene.scene_id,
+                primitive="arch_flow",
+                title=scene.title,
+                subtitle=ev_refs[0].file_path if ev_refs else None,
+                provenance="static_inference",
+                durationFrames=duration_frames,
+                evidence=ev_refs,
+                payload=ArchFlowPayload(nodes=nodes, edges=edges, steps=arch_steps),
+            )
+
+        if codesigned.get("mode") == "execution_trace" and ev_refs:
+            ev = ev_refs[0]
+            code = _extract_code(repo_dir, ev.file_path, ev.start_line, ev.end_line)
+            exec_steps = []
+            for i, seg in enumerate(segs):
+                in_entries = [
+                    StateEntryV2(
+                        key=str(e.get("key", "input"))[:24],
+                        value=str(e.get("value", ""))[:36],
+                        status=e.get("status", "read") if e.get("status") in ("unchanged", "read", "added", "updated") else "read",
+                    )
+                    for e in (seg.get("input_entries") or [])[:4]
+                ]
+                out_entries = [
+                    StateEntryV2(
+                        key=str(e.get("key", "effect"))[:24],
+                        value=str(e.get("value", ""))[:36],
+                        status=e.get("status", "added") if e.get("status") in ("unchanged", "read", "added", "updated") else "added",
+                    )
+                    for e in (seg.get("output_entries") or [])[:4]
+                ]
+                exec_steps.append(
+                    ExecutionStepV2(
+                        startFrame=windows[i][0],
+                        endFrame=windows[i][1],
+                        highlightLines=[int(x) for x in (seg.get("highlight_lines") or [1])],
+                        caption=windows[i][2],
+                        focusTarget=seg.get("focus_target", "overview") if seg.get("focus_target") in ("overview", "code", "state") else "overview",
+                        edgeLabel=str(seg.get("edge_label") or f"step {i + 1}")[:22],
+                        inputLabel=str(seg.get("input_label") or f"INPUT · {ev.file_path}")[:28],
+                        outputLabel=str(seg.get("output_label") or "EFFECT / RETURN")[:28],
+                        inputEntries=in_entries or [StateEntryV2(key="file", value=ev.file_path, status="read")],
+                        outputEntries=out_entries or [StateEntryV2(key="lines", value=str(seg.get("highlight_lines")), status="added")],
+                    )
+                )
+            return AnimationDirectionV2(
+                sceneId=scene.scene_id,
+                primitive="execution_trace",
+                title=scene.title,
+                subtitle=f"{ev.file_path}:{ev.start_line}-{ev.end_line}",
+                provenance="static_inference",
+                durationFrames=duration_frames,
+                evidence=ev_refs,
+                payload=ExecutionTracePayload(
+                    filePath=ev.file_path,
+                    language="python" if ev.file_path.endswith(".py") else "typescript",
+                    code=code,
+                    steps=exec_steps,
+                ),
+            )
+
     # 0. Whole-Repo Overview & File Tree scene -> RepoIntroPayload with GitHub preview + timed tree walk
     if scene.scene_kind == "overview" and scene.visual_brief.get("tree_items"):
         raw_items = scene.visual_brief.get("tree_items") or []
@@ -128,7 +235,12 @@ def build_deterministic_direction(
         ]
         setup_cmds = scene.visual_brief.get("setup_commands") or []
         repo_url = scene.visual_brief.get("repo_url")
-        cli_cmd = setup_cmds[0] if setup_cmds else f"git clone {repo_url}" if repo_url else f"cd {repo_dir.name}"
+        display_name = (
+            repo_url.rstrip("/").split("/")[-1].replace(".git", "")
+            if repo_url
+            else (repo_dir.parent.name if repo_dir.name == "repo" else repo_dir.name)
+        )
+        cli_cmd = setup_cmds[0] if setup_cmds else f"git clone {repo_url}" if repo_url else f"cd {display_name}"
         cues = [
             VisualCue(
                 cue_id=f"tree_{idx}",
@@ -173,7 +285,7 @@ def build_deterministic_direction(
             durationFrames=duration_frames,
             evidence=ev_refs,
             payload=RepoIntroPayload(
-                repoName=repo_dir.name,
+                repoName=display_name,
                 tagline=scene.learning_objective or scene.title,
                 repoUrl=repo_url,
                 previewImageUrl=_github_opengraph_url(repo_url),
@@ -210,7 +322,7 @@ def build_deterministic_direction(
             durationFrames=duration_frames,
             evidence=ev_refs,
             payload=RepoIntroPayload(
-                repoName=repo_dir.name,
+                repoName=display_name,
                 tagline=scene.learning_objective or scene.title,
                 cliCommand=cli_cmd,
                 caption=(scene.narration_script[:160] + "...") if len(scene.narration_script) > 163 else (scene.narration_script or scene.title),
@@ -398,6 +510,8 @@ def build_deterministic_direction(
                     caption=caption,
                     focusTarget="code" if i % 2 == 1 else "overview",
                     edgeLabel=f"lines {ev.start_line + hl_start - 1}-{ev.start_line + hl_end - 1}",
+                    inputLabel=f"INPUT · {ev.file_path}",
+                    outputLabel="EXTRACTED SYMBOLS",
                     inputEntries=[
                         StateEntryV2(key="symbol", value=ev.symbol or ev.file_path, status="read"),
                     ],
@@ -456,3 +570,122 @@ def parse_and_validate_direction(
     if errors:
         return None, errors
     return direction, []
+
+
+def _extract_json_block(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if "```" in cleaned:
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        cleaned = cleaned[start : end + 1]
+    return json.loads(cleaned)
+
+
+async def codesign_scene_async(
+    scene: SceneSpec,
+    repo_dir: Path,
+    kb: Any = None,
+) -> SceneSpec:
+    """
+    Co-design narration + matched visual segments for a single scene in one LLM call,
+    grounded in actual repo code and CodeGraph entities. Falls back cleanly on error.
+    """
+    if scene.scene_kind in ("overview", "contribute") or not scene.evidence:
+        return scene
+
+    from src.llm.client import simple_prompt
+
+    ev = scene.evidence[0]
+    code = _extract_code(repo_dir, ev.file_path, ev.start_line, ev.end_line)
+    numbered = "\n".join(f"{i + 1:02d}: {ln}" for i, ln in enumerate(code.splitlines()))
+    total_lines = max(1, len(code.splitlines()))
+
+    if scene.scene_kind in ("architecture", "data_flow"):
+        symbols = [s.name for s in (getattr(kb, "top_symbols", None) or [])[:8]]
+        edges = getattr(kb, "graph_edges", None) or []
+        prompt = (
+            f"Project: {getattr(kb, 'project_name', repo_dir.name)}\n"
+            f"Scene: {scene.title}\n"
+            f"Entry Evidence ({ev.file_path}:{ev.start_line}-{ev.end_line}):\n{numbered}\n"
+            f"Known Symbols: {symbols}\n"
+            f"Known Edges: {edges[:10]}\n\n"
+            "Co-design an architecture explanation as JSON:\n"
+            '{\n'
+            '  "nodes": [{"id": "n0", "label": "ShortName", "subtitle": "file.py or role", "kind": "module|terminal|git|cpu|file|transform|queue"}],\n'
+            '  "edges": [{"id": "e0", "source": "n0", "target": "n1", "label": "data"}],\n'
+            '  "segments": [{"spoken_text": "1-2 crisp sentences", "active_nodes": ["n0"], "active_edges": ["e0"], "camera_focus": "overview or node id", "caption": "short <=150 chars"}]\n'
+            '}\n'
+            "Rules: 3-6 nodes, 4-6 segments, every node mentioned in spoken_text MUST exist in nodes[]. Return ONLY valid JSON."
+        )
+        try:
+            raw = await simple_prompt(prompt, temperature=0.3)
+            data = _extract_json_block(raw)
+            nodes = [ArchNodeV2.model_validate(n) for n in (data.get("nodes") or [])[:8]]
+            if len(nodes) < 2 or not (data.get("segments")):
+                return scene
+            node_ids = {n.id for n in nodes}
+            edges_v2 = [
+                ArchEdgeV2.model_validate(e)
+                for e in (data.get("edges") or [])
+                if e.get("source") in node_ids and e.get("target") in node_ids and e.get("source") != e.get("target")
+            ]
+            segments = data["segments"][:8]
+            narration = " ".join(str(s["spoken_text"]).strip() for s in segments if s.get("spoken_text"))
+            if len(narration) > 30:
+                scene.narration_script = narration
+                scene.visual_brief["codesigned"] = {
+                    "mode": "arch_flow",
+                    "nodes": [n.model_dump() for n in nodes],
+                    "edges": [e.model_dump() for e in edges_v2],
+                    "segments": segments,
+                }
+        except Exception:
+            return scene
+        return scene
+
+    # code_walkthrough co-design
+    prompt = (
+        f"Project: {getattr(kb, 'project_name', repo_dir.name)}\n"
+        f"File: {ev.file_path} (snippet lines 1-{total_lines}):\n{numbered}\n\n"
+        "Co-design a deep code walkthrough as JSON. Every segment pairs what is spoken with what is highlighted and shown on the right-hand state cards:\n"
+        '{\n'
+        '  "segments": [\n'
+        '    {\n'
+        '      "spoken_text": "1-2 crisp sentences explaining logic, inputs, edge cases, or return values",\n'
+        '      "highlight_lines": [1, 2, 3],\n'
+        '      "focus_target": "overview|code|state",\n'
+        '      "input_label": "INPUT · <actual param/context name>",\n'
+        '      "output_label": "EFFECT · <actual result/return name>",\n'
+        '      "edge_label": "short action <=18 chars",\n'
+        '      "input_entries": [{"key": "param", "value": "meaning/type", "status": "read"}],\n'
+        '      "output_entries": [{"key": "var", "value": "result", "status": "added"}],\n'
+        '      "caption": "short <=150 chars"\n'
+        '    }\n'
+        '  ]\n'
+        '}\n'
+        f"Rules: 4-6 segments, highlight_lines MUST be integers in 1..{total_lines}. Return ONLY valid JSON."
+    )
+    try:
+        raw = await simple_prompt(prompt, temperature=0.3)
+        data = _extract_json_block(raw)
+        segments = data.get("segments") or []
+        valid_segs = []
+        for seg in segments[:8]:
+            hl = [int(x) for x in (seg.get("highlight_lines") or []) if 1 <= int(x) <= total_lines]
+            if not hl:
+                hl = [1]
+            if seg.get("spoken_text"):
+                seg["highlight_lines"] = hl
+                valid_segs.append(seg)
+        if len(valid_segs) >= 2:
+            scene.narration_script = " ".join(str(s["spoken_text"]).strip() for s in valid_segs)
+            scene.visual_brief["codesigned"] = {
+                "mode": "execution_trace",
+                "segments": valid_segs,
+            }
+    except Exception:
+        return scene
+    return scene

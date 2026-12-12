@@ -46,11 +46,26 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
     if not chapters:
         return chapters
 
-    # Summarize top-level files and directories dynamically from kb.files
+    # Summarize top-level files and directories dynamically from kb.files (entry points & code dirs first)
     top_entries: list[dict[str, str]] = []
     seen_top: set[str] = set()
     ep_set = set(kb.entry_points)
-    for f in kb.files:
+
+    def _entry_priority(f) -> tuple[int, str]:
+        top = f.path.split("/")[0]
+        if f.path in ep_set:
+            return (0, f.path)
+        if "/" in f.path:
+            return (1, top)
+        if top.lower().startswith("readme"):
+            return (2, f.path)
+        if top.lower() in ("requirements.txt", "pyproject.toml", "package.json"):
+            return (3, f.path)
+        if f.path.endswith(".md") or top in ("LICENSE",):
+            return (5, f.path)
+        return (4, f.path)
+
+    for f in sorted(kb.files, key=_entry_priority):
         top = f.path.split("/")[0]
         if top.startswith(".") or top in seen_top:
             continue

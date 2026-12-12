@@ -128,14 +128,15 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
                 overflow: "hidden",
                 border: `1px solid ${COLORS.border}`,
                 boxShadow: SHADOWS.card,
-                maxHeight: 240,
-                backgroundColor: COLORS.surface,
+                width: "100%",
+                maxWidth: 640,
+                backgroundColor: "#ffffff",
               }}
             >
               <Img
                 src={previewImageUrl}
                 onError={() => setImgFailed(true)}
-                style={{ width: "100%", height: 240, objectFit: "cover", display: "block" }}
+                style={{ width: "100%", height: "auto", aspectRatio: "2 / 1", objectFit: "contain", display: "block" }}
               />
             </div>
           )}

@@ -17,7 +17,7 @@ from src.audio.word_sync import SceneTimingTrack, WordTiming, synthesize_with_wo
 from src.composer.html_companion import generate_companion_site
 from src.composer.video_composer import compose_course_video
 from src.curriculum.planner import build_course_plan
-from src.curriculum.v2_storyboarder import build_deterministic_direction
+from src.curriculum.v2_storyboarder import build_deterministic_direction, codesign_scene_async
 from src.curriculum.validator import validate_course_plan
 from src.ingest.pipeline import build_knowledge_base
 from src.qa.v2_qa import audit_direction, verify_rendered_mp4
@@ -60,6 +60,14 @@ async def _run_pipeline(
         f"  Evidence check: {report.verified_count}/{report.total_refs} verified "
         f"(passed={report.passed})"
     )
+
+    if v2 and not no_llm:
+        console.print("[bold cyan]Phase 3B (V2):[/bold cyan] Co-designing narration & visual cues per scene...")
+        for ch in plan.chapters:
+            for scene in ch.scenes:
+                await codesign_scene_async(scene, repo_dir, kb=kb)
+                if "codesigned" in scene.visual_brief:
+                    console.print(f"  ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
 
     # Phase 4: Edge TTS Narration & Timing Sync
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")

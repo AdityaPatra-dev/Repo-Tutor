@@ -33,6 +33,8 @@ export interface ExecutionStep {
   caption: string;
   focusTarget?: "overview" | "code" | "state";
   edgeLabel?: string;
+  inputLabel?: string;
+  outputLabel?: string;
   inputEntries: StateEntry[];
   outputEntries: StateEntry[];
 }
@@ -262,7 +264,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
         >
           {/* Input State Card */}
           <StateCard
-            label="INPUT · shared"
+            label={step.inputLabel || "INPUT"}
             accent={COLORS.input}
             iconKind="module"
             entries={step.inputEntries}
@@ -320,7 +322,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
             }}
           >
             <StateCard
-              label="OUTPUT · prep_res"
+              label={step.outputLabel || "RETURN / EFFECT"}
               accent={COLORS.success}
               iconKind="transform"
               entries={step.outputEntries}
