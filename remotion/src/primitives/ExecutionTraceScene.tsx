@@ -138,6 +138,23 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
 
   const lines = tokens ?? code.split("\n").map((l) => [{ content: l, color: COLORS.textPrimary, offset: 0 }]);
 
+  // Smooth vertical scrolling for longer files (> 18 lines) so active highlightLines stay centered
+  const LINE_HEIGHT_PX = 34;
+  const VISIBLE_LINES = 18;
+  const maxScrollLines = Math.max(0, lines.length - VISIBLE_LINES);
+  const avgLine = (hl: number[]) =>
+    hl.length > 0 ? hl.reduce((a, b) => a + b, 0) / hl.length : 1;
+  const toScrollOffset = (centerLine: number) =>
+    Math.min(maxScrollLines, Math.max(0, centerLine - VISIBLE_LINES * 0.45)) * LINE_HEIGHT_PX;
+  const targetScrollY = toScrollOffset(avgLine(step.highlightLines));
+  const prevScrollY = toScrollOffset(avgLine(prevStep ? prevStep.highlightLines : step.highlightLines));
+  const scrollY =
+    maxScrollLines === 0
+      ? 0
+      : activeIdx === 0
+      ? targetScrollY
+      : interpolate(camSpring, [0, 1], [prevScrollY, targetScrollY]);
+
   return (
     <StageShell
       title={title}
@@ -207,6 +224,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
               overflow: "hidden",
             }}
           >
+            <div style={{ transform: `translateY(-${scrollY}px)` }}>
             {lines.map((lineTokens, idx) => {
               const lineNo = idx + 1;
               const isHighlighted = step.highlightLines.includes(lineNo);
@@ -249,6 +267,7 @@ export const ExecutionTraceScene: React.FC<ExecutionTraceProps> = ({
                 </div>
               );
             })}
+            </div>
           </div>
         </div>
 

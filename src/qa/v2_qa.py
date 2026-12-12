@@ -105,8 +105,8 @@ def audit_direction(
     elif isinstance(p, ExecutionTracePayload):
         temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
         lines = p.code.splitlines()
-        if len(lines) > 24:
-            geometric.append(f"ExecutionTrace has {len(lines)} lines (> 24 max for 20px legibility)")
+        if len(lines) > 200:
+            warnings.append(f"ExecutionTrace has {len(lines)} lines (> 200; consider splitting into multiple scenes)")
         for line_no, line in enumerate(lines, start=1):
             if len(line) > 76:
                 geometric.append(f"ExecutionTrace line {line_no} exceeds 76 chars ({len(line)})")

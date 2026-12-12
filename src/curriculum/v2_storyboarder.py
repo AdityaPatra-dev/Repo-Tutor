@@ -31,7 +31,7 @@ from src.curriculum.v2_schema import (
 )
 
 
-def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int, max_lines: int = 20, max_cols: int = 76) -> str:
+def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int, max_lines: int = 80, max_cols: int = 76) -> str:
     target = (repo_dir / file_path).resolve()
     if not target.is_file():
         return f"# Source unavailable: {file_path}"
