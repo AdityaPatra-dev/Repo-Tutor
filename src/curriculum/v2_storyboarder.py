@@ -98,6 +98,7 @@ def build_deterministic_direction(
     repo_dir: Path,
     fps: int = 30,
     timing_track: Optional[SceneTimingTrack] = None,
+    segment_windows: Optional[list[tuple[int, int]]] = None,
 ) -> AnimationDirectionV2:
     """
     Build a guaranteed-valid AnimationDirectionV2 from a SceneSpec and repo_dir
@@ -130,7 +131,17 @@ def build_deterministic_direction(
             )
             for i, seg in enumerate(segs)
         ]
-        if timing_track and cues:
+        if segment_windows and len(segment_windows) == len(segs):
+            windows = [
+                (
+                    segment_windows[i][0],
+                    segment_windows[i][1],
+                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
+                )
+                for i in range(len(segs))
+            ]
+            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
+        elif timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             windows = [(ev_t.start_frame, ev_t.end_frame, ev_t.caption) for ev_t in timed]
@@ -144,6 +155,55 @@ def build_deterministic_direction(
                 )
                 for i in range(len(segs))
             ]
+
+        if codesigned.get("mode") == "repo_intro":
+            raw_items = scene.visual_brief.get("tree_items") or []
+            tree_items = [
+                RepoTreeItemV2(
+                    path=str(it.get("path", "")),
+                    role=str(it.get("role", "Repository item")),
+                    kind=it.get("kind", "file") if it.get("kind") in ("folder", "file", "terminal", "git", "cpu", "module") else "file",
+                    depth=int(it.get("depth", 0)),
+                    highlight=(idx == 0),
+                )
+                for idx, it in enumerate(raw_items[:14])
+            ]
+            setup_cmds = scene.visual_brief.get("setup_commands") or []
+            repo_url = scene.visual_brief.get("repo_url")
+            display_name = (
+                repo_url.rstrip("/").split("/")[-1].replace(".git", "")
+                if repo_url
+                else (repo_dir.parent.name if repo_dir.name == "repo" else repo_dir.name)
+            )
+            cli_cmd = setup_cmds[0] if setup_cmds else f"git clone {repo_url}" if repo_url else f"cd {display_name}"
+            intro_steps = [
+                RepoIntroStepV2(
+                    startFrame=windows[i][0],
+                    endFrame=windows[i][1],
+                    activeIndex=int(segs[i].get("active_index", -1)),
+                    caption=windows[i][2],
+                )
+                for i in range(len(segs))
+            ]
+            return AnimationDirectionV2(
+                sceneId=scene.scene_id,
+                primitive="repo_intro",
+                title=scene.title,
+                subtitle=repo_url or display_name,
+                provenance="static_inference",
+                durationFrames=duration_frames,
+                evidence=ev_refs,
+                payload=RepoIntroPayload(
+                    repoName=display_name,
+                    tagline=scene.learning_objective or scene.title,
+                    repoUrl=repo_url,
+                    previewImageUrl=_github_opengraph_url(repo_url),
+                    cliCommand=cli_cmd,
+                    caption=windows[0][2],
+                    treeItems=tree_items,
+                    steps=intro_steps,
+                ),
+            )
 
         if codesigned.get("mode") == "arch_flow" and codesigned.get("nodes"):
             nodes = [ArchNodeV2.model_validate(n) for n in codesigned["nodes"]]
@@ -265,7 +325,17 @@ def build_deterministic_direction(
             for idx, item in enumerate(tree_items)
             if item.depth == 0
         ]
-        if timing_track and cues:
+        if segment_windows and len(segment_windows) == len(segs):
+            windows = [
+                (
+                    segment_windows[i][0],
+                    segment_windows[i][1],
+                    _shorten_caption(str(segs[i].get("caption") or segs[i].get("spoken_text") or scene.title)),
+                )
+                for i in range(len(segs))
+            ]
+            duration_frames = max(duration_frames, segment_windows[-1][1] + 1)
+        elif timing_track and cues:
             timed = resolve_cues_to_events(timing_track, cues, fps=fps)
             duration_frames = max(duration_frames, timed[-1].end_frame + 1)
             intro_steps = [
@@ -605,6 +675,54 @@ async def codesign_scene_async(
     Co-design narration + matched visual segments for a single scene in one LLM call,
     grounded in actual repo code and CodeGraph entities. Falls back cleanly on error.
     """
+    if scene.scene_kind == "overview" and scene.visual_brief.get("tree_items"):
+        from src.llm.client import simple_prompt
+
+        tree_items = scene.visual_brief["tree_items"]
+        readme_path = repo_dir / "README.md"
+        readme_excerpt = (
+            readme_path.read_text(encoding="utf-8", errors="replace")[:1400]
+            if readme_path.is_file()
+            else ""
+        )
+        indexed_items = "\n".join(
+            f"[{i}] {it['path']} ({it['role']})" for i, it in enumerate(tree_items)
+        )
+        prompt = (
+            f"Repository: {getattr(kb, 'project_name', repo_dir.name)}\n"
+            f"Tech Stack: {', '.join(getattr(kb, 'tech_stack', []) or [])}\n"
+            f"README Excerpt:\n{readme_excerpt}\n\n"
+            f"Repository Tree Items:\n{indexed_items}\n\n"
+            "Write a warm, natural, human-sounding spoken walkthrough of this repository as JSON.\n"
+            "Rules:\n"
+            "- Speak project/file names naturally for TTS (say 'Youtube Download', never say 'underscore'; say 'app dot py' or 'the desktop launcher', NEVER repeat robotic labels like '(main entry point)').\n"
+            "- Output 5-7 segments: segment 0 introduces what the repo does (active_index: -1); remaining segments walk through the key root files and folders in order, pointing active_index to the matching [index] in Repository Tree Items.\n"
+            'JSON format: {"segments": [{"spoken_text": "...", "active_index": -1, "caption": "short <=140 chars"}]}\n'
+            "Return ONLY valid JSON."
+        )
+        try:
+            raw = await simple_prompt(prompt, temperature=0.4)
+            data = _extract_json_block(raw)
+            segs = data.get("segments") or []
+            valid_segs = [
+                {
+                    "spoken_text": str(s["spoken_text"]).strip(),
+                    "active_index": max(-1, min(len(tree_items) - 1, int(s.get("active_index", -1)))),
+                    "caption": _shorten_caption(str(s.get("caption") or s["spoken_text"])),
+                }
+                for s in segs
+                if s.get("spoken_text")
+            ]
+            if len(valid_segs) >= 3:
+                scene.narration_script = " ".join(s["spoken_text"] for s in valid_segs)
+                scene.visual_brief["codesigned"] = {
+                    "mode": "repo_intro",
+                    "segments": valid_segs,
+                }
+        except Exception:
+            pass
+        return scene
+
     if scene.scene_kind in ("overview", "contribute") or not scene.evidence:
         return scene
 

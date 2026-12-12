@@ -13,7 +13,7 @@ import typer
 from rich.console import Console
 
 from src.audio.tts_engine import synthesize_course_audio
-from src.audio.word_sync import SceneTimingTrack, WordTiming, synthesize_with_word_timings
+from src.audio.word_sync import SceneTimingTrack, WordTiming, synthesize_segmented_audio, synthesize_with_word_timings
 from src.composer.html_companion import generate_companion_site
 from src.composer.video_composer import compose_course_video
 from src.curriculum.planner import build_course_plan
@@ -74,14 +74,28 @@ async def _run_pipeline(
     plan = await synthesize_course_audio(plan, output_dir)
 
     timing_tracks: dict[str, SceneTimingTrack] = {}
+    segment_windows_map: dict[str, list[tuple[int, int]]] = {}
     if v2:
-        console.print("[bold cyan]Phase 4B (V2):[/bold cyan] Capturing WordBoundary frame timings...")
+        console.print("[bold cyan]Phase 4B (V2):[/bold cyan] Capturing frame-exact audio timings...")
         audio_dir = project_out / "audio"
         for ch in plan.chapters:
             for scene in ch.scenes:
                 if not scene.audio_path:
                     continue
                 mp3_path = project_out / scene.audio_path
+                codesigned = scene.visual_brief.get("codesigned")
+                if isinstance(codesigned, dict) and codesigned.get("segments"):
+                    seg_texts = [str(s["spoken_text"]) for s in codesigned["segments"] if s.get("spoken_text")]
+                    if seg_texts:
+                        try:
+                            wins, tot_ms = await synthesize_segmented_audio(seg_texts, mp3_path)
+                            segment_windows_map[scene.scene_id] = wins
+                            scene.duration_sec = tot_ms / 1000.0
+                            console.print(f"  ✓ {scene.scene_id}: {len(wins)} exact audio segments ({tot_ms}ms)")
+                            continue
+                        except Exception as exc:
+                            console.print(f"  [yellow]Segmented audio fallback ({scene.scene_id}):[/yellow] {exc}")
+
                 timings_path = audio_dir / f"{scene.scene_id}_timings.json"
                 try:
                     track = await synthesize_with_word_timings(
@@ -102,6 +116,7 @@ async def _run_pipeline(
                     scene,
                     repo_dir,
                     timing_track=timing_tracks.get(scene.scene_id),
+                    segment_windows=segment_windows_map.get(scene.scene_id),
                 )
                 qa = audit_direction(direction, repo_dir=repo_dir)
                 if not qa.passed:

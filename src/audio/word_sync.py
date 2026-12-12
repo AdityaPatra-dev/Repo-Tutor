@@ -298,6 +298,69 @@ def format_timeline_report(track: SceneTimingTrack, events: list[TimedVisualEven
         )
     return "\n".join(lines)
 
+
+async def synthesize_segmented_audio(
+    segments: list[str],
+    output_mp3: Path,
+    voice: str = "en-US-AndrewNeural",
+    fps: int = 30,
+) -> tuple[list[tuple[int, int]], int]:
+    """
+    Synthesize each narration segment separately, measure exact durations via ffprobe,
+    and concatenate into output_mp3 so visual segment boundaries match audio to the frame.
+    Returns ([(start_frame, end_frame), ...], total_duration_ms).
+    """
+    import subprocess
+    import tempfile
+
+    if not segments:
+        return [], 0
+
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+    durations_ms: list[int] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        part_paths: list[Path] = []
+        for idx, text in enumerate(segments):
+            part = tmp_dir / f"seg_{idx:02d}.mp3"
+            comm = Communicate(text.strip() or ".", voice)
+            await comm.save(str(part))
+            probe = subprocess.run(
+                [
+                    "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", str(part),
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            dur_ms = max(300, int(round(float(probe.stdout.strip()) * 1000)))
+            durations_ms.append(dur_ms)
+            part_paths.append(part)
+
+        concat_txt = tmp_dir / "concat.txt"
+        concat_txt.write_text(
+            "\n".join(f"file '{p.as_posix()}'" for p in part_paths),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                "-i", str(concat_txt), "-c:a", "libmp3lame", "-b:a", "192k", str(output_mp3),
+            ],
+            capture_output=True, check=True,
+        )
+
+    total_ms = sum(durations_ms)
+    total_frames = max(30, ms_to_frame(total_ms, fps))
+    windows: list[tuple[int, int]] = []
+    cum_ms = 0
+    for idx, dur in enumerate(durations_ms):
+        start_f = ms_to_frame(cum_ms, fps)
+        cum_ms += dur
+        end_f = total_frames - 1 if idx == len(durations_ms) - 1 else max(start_f, ms_to_frame(cum_ms, fps) - 1)
+        windows.append((start_f, end_f))
+    return windows, total_ms
+
     trigger_word_clean = ' '.join(trigger_word.split()).lower()
     trigger_word_stripped = ''.join(ch for ch in trigger_word_clean if ch.isalnum() or ch.isspace())
 
@@ -428,3 +491,66 @@ def format_timeline_report(track: SceneTimingTrack, events: list[TimedVisualEven
             f"{ev.cue_id:<18} target={ev.target_id:<18} {ev.action} ({ev.lifecycle}/{ev.end_behavior})"
         )
     return "\n".join(lines)
+
+
+async def synthesize_segmented_audio(
+    segments: list[str],
+    output_mp3: Path,
+    voice: str = "en-US-AndrewNeural",
+    fps: int = 30,
+) -> tuple[list[tuple[int, int]], int]:
+    """
+    Synthesize each narration segment separately, measure exact durations via ffprobe,
+    and concatenate into output_mp3 so visual segment boundaries match audio to the frame.
+    Returns ([(start_frame, end_frame), ...], total_duration_ms).
+    """
+    import subprocess
+    import tempfile
+
+    if not segments:
+        return [], 0
+
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+    durations_ms: list[int] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        part_paths: list[Path] = []
+        for idx, text in enumerate(segments):
+            part = tmp_dir / f"seg_{idx:02d}.mp3"
+            comm = Communicate(text.strip() or ".", voice)
+            await comm.save(str(part))
+            probe = subprocess.run(
+                [
+                    "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", str(part),
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            dur_ms = max(300, int(round(float(probe.stdout.strip()) * 1000)))
+            durations_ms.append(dur_ms)
+            part_paths.append(part)
+
+        concat_txt = tmp_dir / "concat.txt"
+        concat_txt.write_text(
+            "\n".join(f"file '{p.as_posix()}'" for p in part_paths),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                "-i", str(concat_txt), "-c:a", "libmp3lame", "-b:a", "192k", str(output_mp3),
+            ],
+            capture_output=True, check=True,
+        )
+
+    total_ms = sum(durations_ms)
+    total_frames = max(30, ms_to_frame(total_ms, fps))
+    windows: list[tuple[int, int]] = []
+    cum_ms = 0
+    for idx, dur in enumerate(durations_ms):
+        start_f = ms_to_frame(cum_ms, fps)
+        cum_ms += dur
+        end_f = total_frames - 1 if idx == len(durations_ms) - 1 else max(start_f, ms_to_frame(cum_ms, fps) - 1)
+        windows.append((start_f, end_f))
+    return windows, total_ms
