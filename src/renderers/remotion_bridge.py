@@ -120,8 +120,10 @@ def run_remotion_render(
         str(props_path.resolve()),
         "--image-format",
         "png",
+        "--scale",
+        "2",
         "--crf",
-        "10",
+        "8",
         "--overwrite",
     ]
     try:

@@ -175,10 +175,11 @@ def verify_rendered_mp4(
     if not video:
         errors.append("No video stream found")
     else:
-        if video.get("width") != expected_width or video.get("height") != expected_height:
+        w, h = int(video.get("width") or 0), int(video.get("height") or 0)
+        if w < expected_width or h < expected_height:
             errors.append(
-                f"Unexpected resolution {video.get('width')}x{video.get('height')} "
-                f"(expected {expected_width}x{expected_height})"
+                f"Resolution below minimum {w}x{h} "
+                f"(expected >= {expected_width}x{expected_height})"
             )
     if require_audio and not audio:
         errors.append("No audio stream found")
