@@ -25,7 +25,22 @@ WORK_DIR = Path("/kaggle/working/render_job")
 if PACKAGE_DIR.exists():
     import shutil
     shutil.copytree(PACKAGE_DIR, WORK_DIR, dirs_exist_ok=True)
-    final_mp4 = render_from_package(WORK_DIR, quality="balanced", concurrency=2)
+    # Parse command-line arguments for chapter range and skip_compose
+    import argparse
+    parser = argparse.ArgumentParser(description="RepoTutor Kaggle Render Worker")
+    parser.add_argument("--start-chapter", type=int, help="Start chapter (1-based index)")
+    parser.add_argument("--end-chapter", type=int, help="End chapter (1-based index)")
+    parser.add_argument("--skip-compose", action="store_true", help="Skip final composition step")
+    args = parser.parse_args()
+
+    final_mp4 = render_from_package(
+        WORK_DIR,
+        quality="balanced",
+        concurrency=2,
+        start_chapter=args.start_chapter,
+        end_chapter=args.end_chapter,
+        skip_compose=args.skip_compose,
+    )
     print("Ready to download:", final_mp4)
 else:
     print("Set PACKAGE_DIR to your uploaded Kaggle Dataset path, or run `python -m src.cli <repo_url>` directly.")
