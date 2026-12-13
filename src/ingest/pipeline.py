@@ -48,7 +48,7 @@ def build_knowledge_base(
 if __name__ == "__main__":
     import sys
 
-    target = sys.argv[1] if len(sys.argv) > 1 else "third_party/pocketflow-tutorial"
+    target = sys.argv[1] if len(sys.argv) > 1 else "."
     result = build_knowledge_base(target)
     print(
         f"KnowledgeBase built for {result.project_name} @ {result.commit_sha[:8]}: "

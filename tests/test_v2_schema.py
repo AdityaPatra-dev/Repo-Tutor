@@ -16,8 +16,9 @@ from src.curriculum.v2_storyboarder import (
 )
 
 
-def test_deterministic_arch_direction_valid():
-    repo_dir = Path("third_party/pocketflow-tutorial")
+def test_deterministic_arch_direction_valid(tmp_path: Path):
+    repo_dir = tmp_path
+    (repo_dir / "flow.py").write_text("\n".join(f"line_{i} = {i}" for i in range(1, 25)), encoding="utf-8")
     scene = SceneSpec(
         scene_id="ch01_s01",
         chapter_id="ch01",
