@@ -13,11 +13,27 @@ import hashlib
 import json
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Protocol
 
 import edge_tts
 
 from src.config import CoursePlan, SceneSpec
+
+
+class TTSEngine(Protocol):
+    """Unified TTS provider interface for Edge TTS and offline fallbacks (Kokoro/Piper)."""
+
+    async def synthesize_scene(self, text: str, output_path: Path, voice: str = "en-US-AndrewNeural") -> Path: ...
+
+
+class EdgeTTSEngine:
+    """Default Edge TTS provider implementing TTSEngine."""
+
+    async def synthesize_scene(self, text: str, output_path: Path, voice: str = "en-US-AndrewNeural") -> Path:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        comm = edge_tts.Communicate(text, voice)
+        await comm.save(str(output_path))
+        return output_path
 
 
 def _hash_script(script: str, voice: str) -> str:

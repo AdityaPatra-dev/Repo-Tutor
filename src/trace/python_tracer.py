@@ -7,6 +7,8 @@ and secret redaction.
 """
 
 import os
+import json
+import runpy
 import sys
 import time
 import subprocess
@@ -205,3 +207,163 @@ def trace_callable(
         repo_commit_or_hash=commit_hash,
         events=events,
     )
+
+
+def _trace_script_with_monitoring(
+    script_path: str,
+    repo_root: str,
+    max_events: int = 120,
+    timeout_sec: float = 5.0,
+) -> ExecutionTrace:
+    """Execute a script under sys.monitoring (Python 3.12+) or sys.settrace fallback."""
+    if hasattr(sys, "monitoring"):
+        tool_id = sys.monitoring.PROFILER_ID
+        events: List[TraceEvent] = []
+        start_time = time.time()
+        repo_abs = os.path.abspath(repo_root)
+        in_repo_cache: Dict[str, bool] = {}
+
+        def _in_repo(fp: str) -> bool:
+            if fp not in in_repo_cache:
+                if not fp or fp.startswith("<") or not os.path.isabs(fp):
+                    in_repo_cache[fp] = False
+                else:
+                    try:
+                        in_repo_cache[fp] = os.path.commonpath([os.path.abspath(fp), repo_abs]) == repo_abs
+                    except ValueError:
+                        in_repo_cache[fp] = False
+            return in_repo_cache[fp]
+
+        def _on_start(code, offset):
+            if len(events) >= max_events or (time.time() - start_time) > timeout_sec:
+                return sys.monitoring.DISABLE
+            if not _in_repo(code.co_filename):
+                return sys.monitoring.DISABLE
+            frame = sys._getframe(1)
+            user_locals = {k: v for k, v in frame.f_locals.items() if not str(k).startswith("__")}
+            events.append(
+                TraceEvent(
+                    seq=len(events) + 1,
+                    event_type="call",
+                    file_path=os.path.abspath(code.co_filename),
+                    func_name=code.co_name,
+                    line_no=frame.f_lineno,
+                    locals_diff=redact_dict(user_locals),
+                    return_repr=None,
+                )
+            )
+            return None
+
+        def _on_return(code, offset, retval):
+            if len(events) >= max_events or (time.time() - start_time) > timeout_sec:
+                return sys.monitoring.DISABLE
+            if not _in_repo(code.co_filename):
+                return sys.monitoring.DISABLE
+            frame = sys._getframe(1)
+            user_locals = {k: v for k, v in frame.f_locals.items() if not str(k).startswith("__")}
+            try:
+                ret_repr = repr(retval) if retval is not None else "None"
+            except Exception:
+                ret_repr = "<unrepresentable>"
+            events.append(
+                TraceEvent(
+                    seq=len(events) + 1,
+                    event_type="return",
+                    file_path=os.path.abspath(code.co_filename),
+                    func_name=code.co_name,
+                    line_no=frame.f_lineno,
+                    locals_diff=redact_dict(user_locals),
+                    return_repr=ret_repr,
+                )
+            )
+            return None
+
+        try:
+            sys.monitoring.use_tool_id(tool_id, "repotutor_tracer")
+            sys.monitoring.register_callback(tool_id, sys.monitoring.events.PY_START, _on_start)
+            sys.monitoring.register_callback(tool_id, sys.monitoring.events.PY_RETURN, _on_return)
+            sys.monitoring.set_events(
+                tool_id,
+                sys.monitoring.events.PY_START | sys.monitoring.events.PY_RETURN,
+            )
+            runpy.run_path(script_path, run_name="__main__")
+        finally:
+            try:
+                sys.monitoring.set_events(tool_id, 0)
+                sys.monitoring.free_tool_id(tool_id)
+            except Exception:
+                pass
+
+        return ExecutionTrace(
+            provenance="test_derived",
+            repo_commit_or_hash=_get_repo_commit_hash(repo_abs),
+            events=events,
+        )
+
+    return trace_callable(
+        runpy.run_path,
+        args=(script_path,),
+        kwargs={"run_name": "__main__"},
+        repo_root=repo_root,
+        max_events=max_events,
+        timeout_sec=timeout_sec,
+        provenance="test_derived",
+    )
+
+
+def run_sandboxed_trace(
+    repo_root: Path,
+    script_path: Path,
+    max_events: int = 120,
+    timeout_sec: float = 5.0,
+    mem_limit_mb: int = 1024,
+) -> Optional[ExecutionTrace]:
+    """
+    Run `script_path` inside an isolated subprocess with CPU/memory/timeout limits
+    and return an ExecutionTrace (or None if execution fails or times out).
+    """
+    repo_abs = str(Path(repo_root).resolve())
+    script_abs = str(Path(script_path).resolve())
+    if not os.path.isfile(script_abs):
+        return None
+
+    repo_tutor_root = str(Path(__file__).resolve().parents[2])
+    runner_code = (
+        "import json, sys\n"
+        f"sys.path.insert(0, {repo_tutor_root!r})\n"
+        "from src.trace.python_tracer import _trace_script_with_monitoring\n"
+        f"tr = _trace_script_with_monitoring({script_abs!r}, {repo_abs!r}, {int(max_events)}, {float(timeout_sec)})\n"
+        "print(tr.model_dump_json())\n"
+    )
+
+    def _limit_resources():
+        try:
+            import resource
+            mem_bytes = int(mem_limit_mb) * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_DATA, (mem_bytes, mem_bytes))
+            cpu_sec = max(1, int(timeout_sec) + 1)
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_sec, cpu_sec))
+        except Exception:
+            pass
+
+    clean_env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", ""),
+        "PYTHONPATH": repo_abs,
+    }
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", runner_code],
+            cwd=repo_abs,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec + 1.0,
+            preexec_fn=_limit_resources if os.name == "posix" else None,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        last_line = proc.stdout.strip().splitlines()[-1]
+        return ExecutionTrace.model_validate_json(last_line)
+    except Exception:
+        return None

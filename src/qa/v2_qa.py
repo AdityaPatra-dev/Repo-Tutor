@@ -80,12 +80,15 @@ def audit_direction(
 
     elif isinstance(p, ArchFlowPayload):
         temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
+        node_ids = {n.id for n in p.nodes}
         if len(p.nodes) > 10:
             warnings.append(f"ArchFlow has {len(p.nodes)} nodes; consider splitting scene for readability")
         for n in p.nodes:
             if len(n.label) > 32:
                 geometric.append(f"Arch node label too long: {n.label!r}")
         for e in p.edges:
+            if e.source not in node_ids or e.target not in node_ids:
+                structural.append(f"Arch edge {e.id} references unknown node ({e.source} -> {e.target})")
             if e.label and len(e.label) > 18:
                 warnings.append(f"Edge label {e.label!r} may crowd narrow layer spacing")
         for s in p.steps:
@@ -96,6 +99,10 @@ def audit_direction(
         temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
         for idx, s in enumerate(p.steps):
             lines = s.code.splitlines()
+            max_line = max(1, len(lines))
+            for hl in s.highlightLines:
+                if hl < 1 or hl > max_line:
+                    structural.append(f"MagicCode step {idx} highlightLine {hl} out of bounds 1..{max_line}")
             if len(lines) > 22:
                 geometric.append(f"MagicCode step {idx} has {len(lines)} lines (> 22 max for 20px legibility)")
             for line_no, line in enumerate(lines, start=1):
@@ -117,9 +124,12 @@ def audit_direction(
                 geometric.append(f"ExecutionTrace step {idx} caption too long ({len(s.caption)} > 180 chars)")
 
     elif isinstance(p, SequenceFlowPayload):
+        actor_ids = {a.id for a in p.actors}
         if len(p.actors) > 6:
             geometric.append(f"SequenceFlow has {len(p.actors)} actors (> 6 max)")
         for m in p.messages:
+            if m.from_actor not in actor_ids or m.to not in actor_ids:
+                structural.append(f"Sequence message {m.id} references unknown actor ({m.from_actor} -> {m.to})")
             if m.startFrame >= direction.durationFrames:
                 temporal.append(f"Sequence message {m.id} starts at {m.startFrame} >= durationFrames")
             if len(m.caption) > 180:
@@ -128,12 +138,24 @@ def audit_direction(
     elif isinstance(p, MemoryStatePayload):
         temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
         for idx, s in enumerate(p.steps):
+            heap_ids = {h.id for h in s.heapObjects}
+            for sv in s.stackVars:
+                if sv.refId and sv.refId not in heap_ids:
+                    structural.append(f"MemoryState step {idx} stackVar {sv.name!r} refId {sv.refId!r} not in heapObjects")
             if len(s.stackVars) > 7:
                 geometric.append(f"MemoryState step {idx} stackVars overflow ({len(s.stackVars)} > 7)")
             if len(s.heapObjects) > 3:
                 geometric.append(f"MemoryState step {idx} heapObjects overflow ({len(s.heapObjects)} > 3)")
 
-    elif isinstance(p, (TerminalDemoPayload, DiffEvolutionPayload)):
+    elif isinstance(p, DiffEvolutionPayload):
+        temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
+        if not p.beforeCode.strip() or not p.afterCode.strip():
+            structural.append("DiffEvolution beforeCode and afterCode must be non-empty")
+        for idx, s in enumerate(p.steps):
+            if len(s.caption) > 180:
+                geometric.append(f"Step {idx} caption too long ({len(s.caption)} > 180 chars)")
+
+    elif isinstance(p, TerminalDemoPayload):
         temporal.extend(_check_steps_temporal(p.steps, direction.durationFrames, min_hold_frames))
         for idx, s in enumerate(p.steps):
             if len(s.caption) > 180:
@@ -194,4 +216,42 @@ def verify_rendered_mp4(
     dur = float(info.get("format", {}).get("duration", 0) or 0)
     if dur <= 0:
         errors.append(f"Invalid duration: {dur}")
+    return errors
+
+
+def verify_keyframes_not_blank(mp4_path: Path, sample_count: int = 3) -> list[str]:
+    """Sample keyframes from an MP4 via ffmpeg and verify none are solid/blank frames."""
+    if not mp4_path.is_file() or mp4_path.stat().st_size == 0:
+        return [f"Missing or empty MP4: {mp4_path}"]
+    try:
+        info = probe_video_metrics(mp4_path)
+        dur = float(info.get("format", {}).get("duration", 0) or 0)
+    except Exception as exc:
+        return [f"Failed probing {mp4_path.name}: {exc}"]
+    if dur <= 0:
+        return [f"Invalid duration for keyframe check: {dur}"]
+
+    errors: list[str] = []
+    for i in range(sample_count):
+        ts = min(max(0.05, dur * (i + 0.5) / sample_count), max(0.05, dur - 0.05))
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-v", "error",
+                "-ss", f"{ts:.3f}",
+                "-i", str(mp4_path),
+                "-vframes", "1",
+                "-vf", "scale=16:16",
+                "-f", "rawvideo",
+                "-pix_fmt", "gray",
+                "pipe:1",
+            ],
+            capture_output=True,
+        )
+        if proc.returncode != 0 or len(proc.stdout) < 64:
+            errors.append(f"Failed extracting keyframe at {ts:.2f}s")
+            continue
+        pixels = proc.stdout
+        if max(pixels) - min(pixels) < 3:
+            errors.append(f"Blank/solid frame detected at {ts:.2f}s in {mp4_path.name}")
     return errors
