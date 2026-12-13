@@ -56,16 +56,22 @@ async def _run_pipeline(
     )
 
     # Phase 3: Curriculum Planning & Evidence Validation
-    console.print("[bold cyan]Phase 3:[/bold cyan] Planning curriculum & validating evidence...")
-    plan = build_course_plan(
-        kb,
-        repo_dir,
-        output_dir=output_dir,
-        max_chapters=max_chapters,
-        use_llm=not no_llm,
-        full_course=full_course,
-        mode=mode,
-    )
+    plan_path = project_out / "course_plan.json"
+    if resume and plan_path.is_file():
+        from src.config import CoursePlan
+        console.print("[bold cyan]Phase 3:[/bold cyan] Resuming existing course_plan.json...")
+        plan = CoursePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    else:
+        console.print("[bold cyan]Phase 3:[/bold cyan] Planning curriculum & validating evidence...")
+        plan = build_course_plan(
+            kb,
+            repo_dir,
+            output_dir=output_dir,
+            max_chapters=max_chapters,
+            use_llm=not no_llm,
+            full_course=full_course,
+            mode=mode,
+        )
     report = validate_course_plan(plan, repo_dir)
     console.print(
         f"  Evidence check: {report.verified_count}/{report.total_refs} verified "
@@ -81,12 +87,23 @@ async def _run_pipeline(
     if v2 and not no_llm:
         all_scenes = [s for ch in plan.chapters for s in ch.scenes]
         console.print(f"[bold cyan]Phase 3B (V2):[/bold cyan] Co-designing narration & visual cues ({len(all_scenes)} scenes)...")
+        dirty = False
         for s_idx, scene in enumerate(all_scenes, start=1):
+            if resume and "codesigned" in scene.visual_brief:
+                console.print(f"  [{s_idx}/{len(all_scenes)}] ↻ Resumed co-design {scene.scene_id}")
+                continue
             await codesign_scene_async(scene, repo_dir, kb=kb)
             if "codesigned" in scene.visual_brief:
+                dirty = True
                 console.print(f"  [{s_idx}/{len(all_scenes)}] ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
             else:
                 console.print(f"  [{s_idx}/{len(all_scenes)}] · Deterministic fallback for {scene.scene_id}")
+            if dirty and s_idx % 10 == 0:
+                plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+                dirty = False
+            await asyncio.sleep(0.5)
+        if dirty:
+            plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
 
     # Phase 4: Edge TTS Narration & Timing Sync
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")
