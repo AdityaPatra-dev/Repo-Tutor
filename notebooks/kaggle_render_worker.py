@@ -9,9 +9,9 @@
 #   libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
 #   libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
 
-# %% Cell 2: Clone Repo-Tutor & install Python + Remotion dependencies
-# !git clone https://github.com/AdityaPatra-dev/Repo-Tutor.git /kaggle/working/Repo-Tutor
-# %cd /kaggle/working/Repo-Tutor
+# %% Cell 2: Clone Repo-Tutor to /tmp (keeps /kaggle/working clean of node_modules!)
+# !git clone https://github.com/AdityaPatra-dev/Repo-Tutor.git /tmp/Repo-Tutor
+# %cd /tmp/Repo-Tutor
 # !pip install -q -e ".[tts]"
 # !cd remotion && npm install --silent
 

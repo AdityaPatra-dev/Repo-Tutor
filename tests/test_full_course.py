@@ -75,6 +75,9 @@ def test_full_course_planner_covers_all_code_files(tmp_path: Path) -> None:
     # 1 overview + 5 code files (each 90 lines -> 2 chunked scenes) + 1 contribute = 7 chapters
     assert len(plan.chapters) == 7
     assert len(plan.chapters[1].scenes) == 2
+    all_scene_ids = [s.scene_id for ch in plan.chapters for s in ch.scenes]
+    assert all_scene_ids.count("ch01_s00_repo_overview") == 1
+    assert len(all_scene_ids) == len(set(all_scene_ids))
 
 
 def test_h264_encoder_prefers_fast_h264() -> None:
@@ -103,3 +106,53 @@ def test_timeline_sub_events_and_feature_journey() -> None:
     assert ch is not None
     assert ch.scenes[0].scene_kind == "data_flow"
     assert set(QUALITY_PROFILES.keys()) == {"preview", "balanced", "studio"}
+
+
+def test_mux_and_concat_zero_av_drift(tmp_path: Path) -> None:
+    import subprocess
+    from src.composer.video_composer import _probe_stream_duration_ms, concat_videos, mux_video_audio
+
+    clips = []
+    # Intentionally mismatch video and audio lengths across 3 clips
+    pairs = [(2.5, 2.0), (1.7, 2.2), (2.3, 2.0)]
+    for idx, (vdur, adur) in enumerate(pairs):
+        raw_v = tmp_path / f"v_{idx}.mp4"
+        raw_a = tmp_path / f"a_{idx}.m4a"
+        muxed = tmp_path / f"m_{idx}.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=blue:s=320x180:d={vdur}:r=30", *_pick_h264_encoder(), "-pix_fmt", "yuv420p", str(raw_v)],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={adur}", "-c:a", "aac", str(raw_a)],
+            check=True, capture_output=True,
+        )
+        mux_video_audio(raw_v, raw_a, muxed)
+        v_ms = _probe_stream_duration_ms(muxed, "v")
+        a_ms = _probe_stream_duration_ms(muxed, "a")
+        assert abs(v_ms - a_ms) <= 80, f"Clip {idx} drifted: v={v_ms}ms a={a_ms}ms"
+        clips.append(muxed)
+
+    final_mp4 = tmp_path / "final.mp4"
+    concat_videos(clips, final_mp4)
+    final_v = _probe_stream_duration_ms(final_mp4, "v")
+    final_a = _probe_stream_duration_ms(final_mp4, "a")
+    assert abs(final_v - final_a) <= 100, f"Concat drifted: v={final_v}ms a={final_a}ms"
+
+
+def test_github_language_breakdown_uses_bytes_and_all_langs(tmp_path: Path) -> None:
+    from src.curriculum.planner import _compute_language_breakdown
+
+    (tmp_path / "app.py").write_bytes(b"x" * 700)
+    (tmp_path / "app.js").write_bytes(b"x" * 150)
+    (tmp_path / "style.css").write_bytes(b"x" * 60)
+    (tmp_path / "index.html").write_bytes(b"x" * 40)
+    (tmp_path / "Main.kt").write_bytes(b"x" * 30)
+    (tmp_path / "Dockerfile").write_bytes(b"x" * 10)
+    (tmp_path / "run.sh").write_bytes(b"x" * 10)
+    kb = RepoKnowledgeBase(project_name="LangDemo", repo_url="", commit_sha="abc", files=[])
+    breakdown = _compute_language_breakdown(kb, repo_dir=tmp_path)
+    names = [item["name"] for item in breakdown]
+    assert names[:5] == ["Python", "JavaScript", "CSS", "HTML", "Kotlin"]
+    assert "Other" in names
+    assert abs(sum(item["percent"] for item in breakdown) - 100.0) <= 0.5
