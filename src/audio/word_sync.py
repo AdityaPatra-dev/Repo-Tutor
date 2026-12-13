@@ -237,8 +237,12 @@ def resolve_cues_to_events(
         matched_end_ms: Optional[int] = None
 
         if words and tokens:
+            expected_idx = int(i * len(words) / max(1, len(cues)))
+            window = max(12, len(words) // max(1, len(cues)))
+            lo = max(cursor_idx, expected_idx - window)
+            hi = min(len(words), expected_idx + window)
             anchor = tokens[0]
-            for idx in range(cursor_idx, len(words)):
+            for idx in range(lo, hi):
                 w_toks = _clean_tokens(words[idx].word)
                 if anchor in w_toks or any(t in w_toks for t in tokens[:2]):
                     matched_start_ms = words[idx].start_ms
@@ -248,7 +252,7 @@ def resolve_cues_to_events(
                     break
 
         if matched_start_ms is None:
-            # Even fallback if spoken_text wasn't matched in WordBoundary
+            # Proportional fallback around expected position if spoken_text wasn't matched
             slice_ms = total_ms // len(cues)
             matched_start_ms = i * slice_ms
             matched_end_ms = total_ms if i == len(cues) - 1 else (i + 1) * slice_ms
@@ -275,12 +279,17 @@ def resolve_cues_to_events(
             )
         )
 
-    # Ensure contiguous coverage across [0, total_frames - 1]
+    # Ensure contiguous coverage across [0, total_frames - 1] with >= min_hold frames per step
+    min_hold = min(30, max(10, total_frames // max(1, len(events))))
     events[0].start_frame = 0
-    for a, b in zip(events, events[1:]):
-        if b.start_frame <= a.start_frame + 15:
-            b.start_frame = min(total_frames - 2, a.start_frame + 30)
-        a.end_frame = b.start_frame - 1
+    for idx in range(1, len(events)):
+        min_start = events[idx - 1].start_frame + min_hold
+        max_start = total_frames - (len(events) - idx) * min_hold
+        if events[idx].start_frame < min_start:
+            events[idx].start_frame = min(max_start, min_start)
+        elif events[idx].start_frame > max_start:
+            events[idx].start_frame = max(min_start, max_start)
+        events[idx - 1].end_frame = events[idx].start_frame - 1
     events[-1].end_frame = total_frames - 1
     return events
 
@@ -462,8 +471,12 @@ def resolve_cues_to_events(
         matched_end_ms: Optional[int] = None
 
         if words and tokens:
+            expected_idx = int(i * len(words) / max(1, len(cues)))
+            window = max(12, len(words) // max(1, len(cues)))
+            lo = max(cursor_idx, expected_idx - window)
+            hi = min(len(words), expected_idx + window)
             anchor = tokens[0]
-            for idx in range(cursor_idx, len(words)):
+            for idx in range(lo, hi):
                 w_toks = _clean_tokens(words[idx].word)
                 if anchor in w_toks or any(t in w_toks for t in tokens[:2]):
                     matched_start_ms = words[idx].start_ms
@@ -473,7 +486,7 @@ def resolve_cues_to_events(
                     break
 
         if matched_start_ms is None:
-            # Even fallback if spoken_text wasn't matched in WordBoundary
+            # Proportional fallback around expected position if spoken_text wasn't matched
             slice_ms = total_ms // len(cues)
             matched_start_ms = i * slice_ms
             matched_end_ms = total_ms if i == len(cues) - 1 else (i + 1) * slice_ms
@@ -500,12 +513,17 @@ def resolve_cues_to_events(
             )
         )
 
-    # Ensure contiguous coverage across [0, total_frames - 1]
+    # Ensure contiguous coverage across [0, total_frames - 1] with >= min_hold frames per step
+    min_hold = min(30, max(10, total_frames // max(1, len(events))))
     events[0].start_frame = 0
-    for a, b in zip(events, events[1:]):
-        if b.start_frame <= a.start_frame + 15:
-            b.start_frame = min(total_frames - 2, a.start_frame + 30)
-        a.end_frame = b.start_frame - 1
+    for idx in range(1, len(events)):
+        min_start = events[idx - 1].start_frame + min_hold
+        max_start = total_frames - (len(events) - idx) * min_hold
+        if events[idx].start_frame < min_start:
+            events[idx].start_frame = min(max_start, min_start)
+        elif events[idx].start_frame > max_start:
+            events[idx].start_frame = max(min_start, max_start)
+        events[idx - 1].end_frame = events[idx].start_frame - 1
     events[-1].end_frame = total_frames - 1
     return events
 

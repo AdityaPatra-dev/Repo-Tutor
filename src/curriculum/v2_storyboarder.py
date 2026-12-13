@@ -656,8 +656,10 @@ def build_deterministic_direction(
                     subEvents=_build_arch_sub_events(
                         ev.start_frame,
                         ev.end_frame,
-                        [] if ev.target_id == "overview" else [ev.target_id],
-                        [ev.edge_id] if ev.edge_id else [],
+                        ([ev.target_id] if ev.target_id != "overview" else [])
+                        + [n.id for n in nodes if n.id != ev.target_id][:3],
+                        ([ev.edge_id] if ev.edge_id else [])
+                        + [e.id for e in edges if e.id != ev.edge_id][:3],
                         timing_track=timing_track,
                         fps=fps,
                     ),
