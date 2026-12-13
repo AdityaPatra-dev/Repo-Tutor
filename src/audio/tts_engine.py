@@ -222,26 +222,41 @@ async def synthesize_course_audio(
     total_scenes = sum(len(ch.scenes) for ch in plan.chapters)
     processed = 0
 
-    for chapter in plan.chapters:
-        for scene in chapter.scenes:
-            processed += 1
-            print(f"  [{processed}/{total_scenes}] {scene.scene_id}...", end=" ")
-
-            audio_path, srt_path, duration, beats = await _synthesize_scene(scene, audio_dir, voice)
-
-            if audio_path and srt_path and duration:
-                # Store relative paths from output_dir
-                scene.audio_path = str(audio_path.relative_to(output_dir))
-                scene.subtitle_path = str(srt_path.relative_to(output_dir))
-                scene.duration_sec = duration
-                scene.beats = beats
-                print(f"✓ ({duration:.1f}s, {len(beats)} beats)")
-            else:
-                print("✗ failed")
-
-    # Overwrite course_plan.json with updated paths and durations
+    import os
     plan_path = output_dir / plan.project_name / "course_plan.json"
-    plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    def _save_plan_atomic() -> None:
+        tmp_path = plan_path.with_suffix(".json.tmp")
+        tmp_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp_path, plan_path)
+
+    dirty = False
+    try:
+        for chapter in plan.chapters:
+            for scene in chapter.scenes:
+                processed += 1
+                print(f"  [{processed}/{total_scenes}] {scene.scene_id}...", end=" ")
+
+                audio_path, srt_path, duration, beats = await _synthesize_scene(scene, audio_dir, voice)
+
+                if audio_path and srt_path and duration:
+                    # Store relative paths from output_dir
+                    scene.audio_path = str(audio_path.relative_to(output_dir))
+                    scene.subtitle_path = str(srt_path.relative_to(output_dir))
+                    scene.duration_sec = duration
+                    scene.beats = beats
+                    dirty = True
+                    print(f"✓ ({duration:.1f}s, {len(beats)} beats)")
+                else:
+                    print("✗ failed")
+
+                if dirty and processed % 10 == 0:
+                    _save_plan_atomic()
+                    dirty = False
+    finally:
+        if dirty or not plan_path.exists():
+            _save_plan_atomic()
+
     print(f"\nUpdated course plan saved to: {plan_path}")
 
     return plan

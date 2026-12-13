@@ -7,6 +7,9 @@ End-to-end entrypoint: `python -m src.cli generate <repo_url_or_path>`
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -21,12 +24,21 @@ from src.curriculum.planner import build_course_plan, estimate_course_cost
 from src.curriculum.v2_storyboarder import build_deterministic_direction, codesign_scene_async
 from src.curriculum.validator import validate_course_plan
 from src.ingest.pipeline import build_knowledge_base
+from src.ingest.repo_fetcher import _derive_project_name
 from src.qa.v2_qa import audit_direction, verify_rendered_mp4
 from src.renderers.manim_engine.engine import render_all_manim_scenes
 from src.renderers.remotion_bridge import bundle_remotion, render_remotion_scene, render_v2_direction
 
 cli = typer.Typer(help="RepoTutor: Turn GitHub repositories into animated learning courses.")
 console = Console()
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Write text atomically via a temporary file + os.replace so interrupts never corrupt state."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
 async def _run_pipeline(
@@ -46,14 +58,33 @@ async def _run_pipeline(
     prepare_only: bool = False,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
-    console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
-    kb = build_knowledge_base(repo_url_or_path, output_dir=output_dir)
-    project_out = output_dir / kb.project_name
-    repo_dir = (
-        project_out / "repo"
+    proj_name = _derive_project_name(repo_url_or_path)
+    candidate_out = output_dir / proj_name
+    candidate_kb = candidate_out / "knowledge_base.json"
+    candidate_repo = (
+        candidate_out / "repo"
         if repo_url_or_path.startswith(("http://", "https://", "git@"))
         else Path(repo_url_or_path).resolve()
     )
+    if resume and candidate_kb.is_file() and candidate_repo.is_dir():
+        from src.config import RepoKnowledgeBase
+        console.print("[bold cyan]Phase 2:[/bold cyan] Resuming existing knowledge_base.json...")
+        kb = RepoKnowledgeBase.model_validate_json(candidate_kb.read_text(encoding="utf-8"))
+        project_out = output_dir / kb.project_name
+        repo_dir = (
+            project_out / "repo"
+            if repo_url_or_path.startswith(("http://", "https://", "git@"))
+            else Path(repo_url_or_path).resolve()
+        )
+    else:
+        console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
+        kb = build_knowledge_base(repo_url_or_path, output_dir=output_dir)
+        project_out = output_dir / kb.project_name
+        repo_dir = (
+            project_out / "repo"
+            if repo_url_or_path.startswith(("http://", "https://", "git@"))
+            else Path(repo_url_or_path).resolve()
+        )
 
     # Phase 3: Curriculum Planning & Evidence Validation
     plan_path = project_out / "course_plan.json"
@@ -88,22 +119,22 @@ async def _run_pipeline(
         all_scenes = [s for ch in plan.chapters for s in ch.scenes]
         console.print(f"[bold cyan]Phase 3B (V2):[/bold cyan] Co-designing narration & visual cues ({len(all_scenes)} scenes)...")
         dirty = False
-        for s_idx, scene in enumerate(all_scenes, start=1):
-            if resume and "codesigned" in scene.visual_brief:
-                console.print(f"  [{s_idx}/{len(all_scenes)}] ↻ Resumed co-design {scene.scene_id}")
-                continue
-            await codesign_scene_async(scene, repo_dir, kb=kb)
-            if "codesigned" in scene.visual_brief:
-                dirty = True
-                console.print(f"  [{s_idx}/{len(all_scenes)}] ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
-            else:
-                console.print(f"  [{s_idx}/{len(all_scenes)}] · Deterministic fallback for {scene.scene_id}")
-            if dirty and s_idx % 10 == 0:
-                plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
-                dirty = False
-            await asyncio.sleep(0.5)
-        if dirty:
-            plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+        try:
+            for s_idx, scene in enumerate(all_scenes, start=1):
+                if resume and "codesigned" in scene.visual_brief:
+                    console.print(f"  [{s_idx}/{len(all_scenes)}] ↻ Resumed co-design {scene.scene_id}")
+                    continue
+                await codesign_scene_async(scene, repo_dir, kb=kb)
+                if "codesigned" in scene.visual_brief:
+                    _atomic_write_text(plan_path, plan.model_dump_json(indent=2))
+                    dirty = False
+                    console.print(f"  [{s_idx}/{len(all_scenes)}] ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
+                else:
+                    console.print(f"  [{s_idx}/{len(all_scenes)}] · Deterministic fallback for {scene.scene_id}")
+                await asyncio.sleep(0.5)
+        finally:
+            if dirty:
+                _atomic_write_text(plan_path, plan.model_dump_json(indent=2))
 
     # Phase 4: Edge TTS Narration & Timing Sync
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")
@@ -115,38 +146,80 @@ async def _run_pipeline(
     if v2:
         console.print("[bold cyan]Phase 4B (V2):[/bold cyan] Capturing frame-exact audio timings...")
         audio_dir = project_out / "audio"
-        for ch in plan.chapters:
-            for scene in ch.scenes:
-                if not scene.audio_path:
-                    continue
-                mp3_path = output_dir / scene.audio_path
-                if not mp3_path.is_file():
-                    mp3_path = project_out / "audio" / Path(scene.audio_path).name
-                codesigned = scene.visual_brief.get("codesigned")
-                if isinstance(codesigned, dict) and codesigned.get("segments"):
-                    seg_texts = [str(s["spoken_text"]) for s in codesigned["segments"] if s.get("spoken_text")]
-                    if seg_texts:
-                        try:
-                            wins, tot_ms, s0_words = await synthesize_segmented_audio(seg_texts, mp3_path)
-                            segment_windows_map[scene.scene_id] = wins
-                            seg0_words_map[scene.scene_id] = s0_words
-                            scene.duration_sec = tot_ms / 1000.0
-                            console.print(f"  ✓ {scene.scene_id}: {len(wins)} exact audio segments ({tot_ms}ms)")
-                            continue
-                        except Exception as exc:
-                            console.print(f"  [yellow]Segmented audio fallback ({scene.scene_id}):[/yellow] {exc}")
+        phase4b_dirty = False
+        try:
+            for ch in plan.chapters:
+                for scene in ch.scenes:
+                    if not scene.audio_path:
+                        continue
+                    mp3_path = output_dir / scene.audio_path
+                    if not mp3_path.is_file():
+                        mp3_path = project_out / "audio" / Path(scene.audio_path).name
+                    codesigned = scene.visual_brief.get("codesigned")
+                    if isinstance(codesigned, dict) and codesigned.get("segments"):
+                        seg_texts = [str(s["spoken_text"]) for s in codesigned["segments"] if s.get("spoken_text")]
+                        if seg_texts:
+                            texts_hash = hashlib.sha256("\n".join(seg_texts).encode("utf-8")).hexdigest()[:16]
+                            segcache_path = audio_dir / f"{scene.scene_id}_segcache.json"
+                            if resume and mp3_path.is_file() and segcache_path.is_file():
+                                try:
+                                    cached = json.loads(segcache_path.read_text(encoding="utf-8"))
+                                    if cached.get("texts_hash") == texts_hash:
+                                        wins = [(int(w[0]), int(w[1])) for w in cached["segment_windows"]]
+                                        tot_ms = int(cached["total_duration_ms"])
+                                        s0_words = [WordTiming(**w) for w in cached.get("seg0_words", [])]
+                                        segment_windows_map[scene.scene_id] = wins
+                                        seg0_words_map[scene.scene_id] = s0_words
+                                        scene.duration_sec = tot_ms / 1000.0
+                                        console.print(f"  ↻ Resumed {scene.scene_id}: {len(wins)} audio segments ({tot_ms}ms)")
+                                        continue
+                                except Exception:
+                                    pass
+                            try:
+                                wins, tot_ms, s0_words = await synthesize_segmented_audio(seg_texts, mp3_path)
+                                segment_windows_map[scene.scene_id] = wins
+                                seg0_words_map[scene.scene_id] = s0_words
+                                scene.duration_sec = tot_ms / 1000.0
+                                phase4b_dirty = True
+                                _atomic_write_text(
+                                    segcache_path,
+                                    json.dumps(
+                                        {
+                                            "texts_hash": texts_hash,
+                                            "segment_windows": [list(w) for w in wins],
+                                            "total_duration_ms": tot_ms,
+                                            "seg0_words": [w.to_dict() for w in s0_words],
+                                        },
+                                        indent=2,
+                                    ),
+                                )
+                                console.print(f"  ✓ {scene.scene_id}: {len(wins)} exact audio segments ({tot_ms}ms)")
+                                continue
+                            except Exception as exc:
+                                console.print(f"  [yellow]Segmented audio fallback ({scene.scene_id}):[/yellow] {exc}")
 
-                timings_path = audio_dir / f"{scene.scene_id}_timings.json"
-                try:
-                    track = await synthesize_with_word_timings(
-                        scene.narration_script,
-                        mp3_path,
-                        timings_path,
-                    )
-                    timing_tracks[scene.scene_id] = track
-                    console.print(f"  ✓ {scene.scene_id}: {len(track.words)} word boundaries ({track.duration_ms}ms)")
-                except Exception as exc:
-                    console.print(f"  [yellow]WordBoundary fallback ({scene.scene_id}):[/yellow] {exc}")
+                    timings_path = audio_dir / f"{scene.scene_id}_timings.json"
+                    if resume and mp3_path.is_file() and timings_path.is_file():
+                        try:
+                            track = SceneTimingTrack.model_validate_json(timings_path.read_text(encoding="utf-8"))
+                            timing_tracks[scene.scene_id] = track
+                            console.print(f"  ↻ Resumed {scene.scene_id}: {len(track.words)} word boundaries ({track.duration_ms}ms)")
+                            continue
+                        except Exception:
+                            pass
+                    try:
+                        track = await synthesize_with_word_timings(
+                            scene.narration_script,
+                            mp3_path,
+                            timings_path,
+                        )
+                        timing_tracks[scene.scene_id] = track
+                        console.print(f"  ✓ {scene.scene_id}: {len(track.words)} word boundaries ({track.duration_ms}ms)")
+                    except Exception as exc:
+                        console.print(f"  [yellow]WordBoundary fallback ({scene.scene_id}):[/yellow] {exc}")
+        finally:
+            if phase4b_dirty:
+                _atomic_write_text(plan_path, plan.model_dump_json(indent=2))
 
     if v2:
         observed_trace = None
@@ -220,11 +293,12 @@ async def _run_pipeline(
             )
             hash_file.write_text(scene_hash, encoding="utf-8")
             scene.video_path = str(rendered.relative_to(project_out))
+            _atomic_write_text(plan_path, plan.model_dump_json(indent=2))
             console.print(f"  [{v_idx}/{len(all_v2_scenes)}] ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
 
         if prepare_only:
             from src.composer.render_package import export_render_package
-            (project_out / "course_plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+            _atomic_write_text(plan_path, plan.model_dump_json(indent=2))
             pkg = export_render_package(project_out, quality=quality)
             total_ch = len(plan.chapters)
             mid = max(1, total_ch // 2)
