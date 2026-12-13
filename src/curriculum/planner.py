@@ -744,8 +744,8 @@ def _run_coro(coro):
 
 
 _CODE_EXTS = {
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".java", ".kt",
-    ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift",
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".java", ".kt", ".dart",
+    ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift", ".vue", ".svelte",
 }
 
 
@@ -838,7 +838,7 @@ def _ast_chunk_ranges(source_text: str, file_path: str = "", max_lines: int = 75
     return ranges or [(1, total_lines)]
 
 
-def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: int = 40) -> CoursePlan:
+def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: int = 80) -> CoursePlan:
     """Build an in-depth, file-by-file CoursePlan covering every core source file."""
     base = _build_deterministic_plan(kb, repo_dir, max_chapters=2)
     chapters: list[ChapterPlan] = [base.chapters[0]]  # Keep Overview / Architecture chapter 1
@@ -853,9 +853,20 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
     code_files = [
         f for f in kb.files
         if Path(f.path).suffix.lower() in _CODE_EXTS
-        and not any(seg in f.path.lower() for seg in ("node_modules/", ".min.", "dist/", "build/"))
+        and not any(
+            seg in f.path.lower()
+            for seg in ("node_modules/", ".min.", "dist/", "build/", "generated_plugin_registrant", "generatedpluginregistrant")
+        )
     ]
-    code_files.sort(key=lambda f: (0 if f.path in ep_set else 1, sym_rank.get(f.path, 9999), f.path))
+    _runner_dirs = ("windows/runner/", "linux/runner/", "macos/runner/", "ios/runner", "android/app/src/")
+    code_files.sort(
+        key=lambda f: (
+            0 if f.path in ep_set else 1,
+            1 if any(r in f.path.lower() for r in _runner_dirs) else 0,
+            sym_rank.get(f.path, 9999),
+            f.path,
+        )
+    )
 
     start_order = len(chapters) + 1
     for idx, f_info in enumerate(code_files[:max_files], start=start_order):
