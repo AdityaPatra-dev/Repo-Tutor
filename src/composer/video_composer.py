@@ -142,6 +142,23 @@ def mux_and_verify_v2(video_path: Path, audio_path: Path, output_path: Path) -> 
     mux_video_audio(video_path, audio_path, output_path)
     return verify_rendered_mp4(output_path, expected_width=1920, expected_height=1080, require_audio=True)
 
+def _probe_resolution(video_path: Path) -> tuple[int, int]:
+    """Probe (width, height) of the first video stream, defaulting to 1920x1080."""
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "csv=s=x:p=0", str(video_path),
+            ],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        w_s, h_s = out.split("x", 1)
+        return int(w_s), int(h_s)
+    except Exception:
+        return 1920, 1080
+
+
 def concat_videos(input_paths: List[Path], output_path: Path) -> None:
     """Concatenate videos with smooth 0.35s FFmpeg xfade/acrossfade transitions and zero A/V drift."""
     if len(input_paths) == 1:
@@ -176,10 +193,13 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
             for p in input_paths:
                 cmd.extend(["-i", str(p.resolve())])
 
+            target_w, target_h = _probe_resolution(input_paths[0])
             filters = []
             for i, d in enumerate(durations):
                 filters.append(
-                    f"[{i}:v]fps=30,settb=AVTB,trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vin{i}]"
+                    f"[{i}:v]fps=30,scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+                    f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                    f"settb=AVTB,trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vin{i}]"
                 )
                 filters.append(
                     f"[{i}:a]atrim=0:{d:.3f},asetpts=PTS-STARTPTS[ain{i}]"
@@ -226,10 +246,15 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
     cmd = ["ffmpeg", "-y"]
     for p in input_paths:
         cmd.extend(["-i", str(p.resolve())])
+    target_w, target_h = _probe_resolution(input_paths[0])
     filters = []
     concat_inputs = []
     for i, d in enumerate(durations):
-        filters.append(f"[{i}:v]fps=30,trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vc{i}]")
+        filters.append(
+            f"[{i}:v]fps=30,scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+            f"trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vc{i}]"
+        )
         filters.append(f"[{i}:a]atrim=0:{d:.3f},asetpts=PTS-STARTPTS[ac{i}]")
         concat_inputs.append(f"[vc{i}][ac{i}]")
     filters.append(f"{''.join(concat_inputs)}concat=n={len(input_paths)}:v=1:a=1[vout][aout]")

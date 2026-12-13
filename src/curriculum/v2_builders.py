@@ -302,6 +302,12 @@ def _step_windows_for_scene(
     return windows, duration_frames
 
 
+_ALLOWED_ASSET_KINDS = {
+    "server", "database", "queue", "file", "terminal",
+    "folder", "git", "api", "cpu", "transform", "module",
+}
+
+
 def build_sequence_flow_direction(
     scene: SceneSpec,
     repo_dir: Path,
@@ -317,12 +323,14 @@ def build_sequence_flow_direction(
 
     if codesigned and codesigned.get("actors") and codesigned.get("segments"):
         for idx, a in enumerate((codesigned.get("actors") or [])[:6]):
+            raw_kind = str(a.get("kind") or "module").lower()
+            safe_kind = raw_kind if raw_kind in _ALLOWED_ASSET_KINDS else "module"
             actors.append(
                 SequenceActorV2(
                     id=str(a.get("id") or f"a{idx}"),
                     label=str(a.get("label") or f"Actor {idx}"),
                     subtitle=a.get("subtitle"),
-                    kind=a.get("kind") or "module",
+                    kind=safe_kind,  # type: ignore[arg-type]
                 )
             )
         actor_ids = {a.id for a in actors}
