@@ -371,13 +371,15 @@ def make_handler(manager: JobManager, root_dir: Path = ROOT_DIR) -> type[BaseHTT
                     return
                 try:
                     manager.start(
-                        repo=repo,
                         max_chapters=int(data.get("max_chapters") or 4),
                         output_dir=str(data.get("output_dir") or "output").strip() or "output",
                         skip_vlm=bool(data.get("skip_vlm")),
                         no_llm=bool(data.get("no_llm")),
                         full_course=bool(data.get("full_course")),
                         quality=str(data.get("quality") or "balanced"),
+                        mode=data.get("mode"),
+                        trace_runtime=bool(data.get("trace_runtime", False)),
+                        hybrid_manim=bool(data.get("hybrid_manim", False)),
                     )
                     self._send_json(200, {"ok": True})
                 except Exception as exc:

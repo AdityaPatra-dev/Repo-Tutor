@@ -17,7 +17,7 @@ from src.audio.tts_engine import synthesize_course_audio
 from src.audio.word_sync import SceneTimingTrack, WordTiming, synthesize_segmented_audio, synthesize_with_word_timings
 from src.composer.html_companion import generate_companion_site
 from src.composer.video_composer import compose_course_video
-from src.curriculum.planner import build_course_plan
+from src.curriculum.planner import build_course_plan, estimate_course_cost
 from src.curriculum.v2_storyboarder import build_deterministic_direction, codesign_scene_async
 from src.curriculum.validator import validate_course_plan
 from src.ingest.pipeline import build_knowledge_base
@@ -40,6 +40,9 @@ async def _run_pipeline(
     resume: bool = True,
     quality: str = "balanced",
     concurrency: Optional[int] = None,
+    mode: Optional[str] = None,
+    trace_runtime: bool = False,
+    hybrid_manim: bool = False,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
     console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
@@ -60,11 +63,18 @@ async def _run_pipeline(
         max_chapters=max_chapters,
         use_llm=not no_llm,
         full_course=full_course,
+        mode=mode,
     )
     report = validate_course_plan(plan, repo_dir)
     console.print(
         f"  Evidence check: {report.verified_count}/{report.total_refs} verified "
         f"(passed={report.passed})"
+    )
+    preview = estimate_course_cost(plan, quality=quality)
+    console.print(
+        f"  [dim]Pre-render preview:[/dim] {preview['chapters']} chapters, {preview['scenes']} scenes, "
+        f"~{preview['estimated_duration_sec']}s video, ~{preview['estimated_llm_calls']} LLM calls, "
+        f"~{preview['estimated_render_minutes']} min CPU render ({quality})"
     )
 
     if v2 and not no_llm:
@@ -119,6 +129,26 @@ async def _run_pipeline(
                     console.print(f"  [yellow]WordBoundary fallback ({scene.scene_id}):[/yellow] {exc}")
 
     if v2:
+        observed_trace = None
+        if trace_runtime and kb.entry_points:
+            from src.trace.python_tracer import run_sandboxed_trace
+            for ep in kb.entry_points[:2]:
+                if ep.endswith(".py"):
+                    observed_trace = run_sandboxed_trace(repo_dir, repo_dir / ep)
+                    if observed_trace and observed_trace.events:
+                        console.print(f"  ✓ Sandboxed trace captured {len(observed_trace.events)} events from {ep}")
+                        break
+
+        if hybrid_manim:
+            from src.curriculum.v2_builders import should_use_manim
+            manim_v2_scenes = [
+                s for ch in plan.chapters for s in ch.scenes
+                if should_use_manim(s) and s.scene_kind not in ("overview", "contribute")
+            ]
+            if manim_v2_scenes:
+                console.print(f"  [cyan]Hybrid Manim:[/cyan] rendering {len(manim_v2_scenes)} conceptual/math scenes...")
+                await render_all_manim_scenes(manim_v2_scenes, project_out, skip_vlm=skip_vlm)
+
         console.print(f"[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes (quality={quality})...")
         import hashlib as _hashlib
         bundle_dir = bundle_remotion(project_out / ".remotion_bundle")
@@ -126,12 +156,15 @@ async def _run_pipeline(
             console.print("  ✓ Bundled Remotion once for scene reuse")
         for ch in plan.chapters:
             for scene in ch.scenes:
+                if hybrid_manim and scene.video_path:
+                    continue
                 direction = build_deterministic_direction(
                     scene,
                     repo_dir,
                     timing_track=timing_tracks.get(scene.scene_id),
                     segment_windows=segment_windows_map.get(scene.scene_id),
                     seg0_words=seg0_words_map.get(scene.scene_id),
+                    observed_trace=observed_trace,
                 )
                 qa = audit_direction(direction, repo_dir=repo_dir)
                 if not qa.passed:
@@ -210,6 +243,9 @@ def generate(
     resume: bool = typer.Option(True, "--resume/--no-resume", help="Reuse unchanged rendered scene checkpoints"),
     quality: str = typer.Option("balanced", "--quality", help="Render quality profile: preview (720p), balanced (1080p), or studio (4K)"),
     concurrency: Optional[int] = typer.Option(None, "--concurrency", help="Remotion browser render concurrency"),
+    mode: Optional[str] = typer.Option(None, "--mode", help="Curriculum scope: quick (6 ch), complete (14 ch), or deep (full repo)"),
+    trace_runtime: bool = typer.Option(False, "--trace-runtime", help="Run opt-in sandboxed Python trace on entry points for observed state"),
+    hybrid_manim: bool = typer.Option(False, "--hybrid-manim", help="Route conceptual/math scenes to Manim even in V2 mode"),
 ) -> None:
     """Generate a RepoTutor course for a repository."""
     asyncio.run(
@@ -224,6 +260,9 @@ def generate(
             resume=resume,
             quality=quality,
             concurrency=concurrency,
+            mode=mode,
+            trace_runtime=trace_runtime,
+            hybrid_manim=hybrid_manim,
         )
     )
 

@@ -11,12 +11,13 @@ into a structured CoursePlan with:
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from src.config import (
     ChapterPlan,
@@ -401,6 +402,10 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
     )
     chapters.append(ch1)
 
+    journey_ch = _build_feature_journey_chapter(kb, order=2)
+    if journey_ch is not None:
+        chapters.append(journey_ch)
+
     # Group top PageRank symbols by file for code walkthrough chapters
     seen_files: list[str] = []
     symbols_by_file: dict[str, list[SymbolInfo]] = {}
@@ -411,10 +416,49 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
         symbols_by_file[sym.file_path].append(sym)
 
     budget = max(1, max_chapters - 2)
-    for idx, fpath in enumerate(seen_files[:budget], start=2):
+    start_order = len(chapters) + 1
+    for idx, fpath in enumerate(seen_files[:budget], start=start_order):
         syms = symbols_by_file[fpath][:2]
         ch_id = f"ch{idx:02d}_{Path(fpath).stem}"
         scenes: list[SceneSpec] = []
+
+        # Selective per-file flow diagram for high-centrality / multi-symbol files
+        file_edges = [
+            e for e in (kb.graph_edges or [])
+            if len(e) >= 2 and (Path(fpath).name in str(e[0]) or Path(fpath).name in str(e[1]) or fpath in (str(e[0]), str(e[1])))
+        ]
+        if len(syms) >= 2 or len(file_edges) >= 2:
+            flow_nodes = list(dict.fromkeys([Path(fpath).name] + [s.name for s in syms] + [str(e[1]) for e in file_edges[:3]]))[:6]
+            flow_edges = [[Path(fpath).name, s.name, "defines"] for s in syms] + [list(e[:3]) for e in file_edges[:3]]
+            scenes.append(
+                SceneSpec(
+                    scene_id=f"{ch_id}_s00_flow",
+                    chapter_id=ch_id,
+                    title=f"Module Flow: {Path(fpath).name}",
+                    learning_objective=f"See how symbols in `{fpath}` connect to neighboring modules.",
+                    renderer="remotion_code",
+                    scene_kind="architecture",
+                    narration_script=(
+                        f"Before reading {fpath} line by line, notice how its key components "
+                        f"({', '.join(s.name for s in syms) or Path(fpath).name}) interact within the module."
+                    ),
+                    evidence=[
+                        EvidenceRef(
+                            file_path=fpath,
+                            start_line=1,
+                            end_line=max(10, syms[0].end_line if syms else 25),
+                            verified_static=True,
+                        )
+                    ],
+                    visual_brief={
+                        "style": "remocn",
+                        "diagram_type": "file_flow",
+                        "nodes": flow_nodes,
+                        "edges": flow_edges,
+                    },
+                )
+            )
+
         for s_idx, sym in enumerate(syms, start=1):
             scenes.append(
                 SceneSpec(
@@ -745,6 +789,55 @@ def _build_feature_journey_chapter(kb: RepoKnowledgeBase, order: int = 2) -> Opt
     )
 
 
+def _ast_chunk_ranges(source_text: str, file_path: str = "", max_lines: int = 75) -> list[tuple[int, int]]:
+    """
+    Split source code into (start_line, end_line) 1-indexed ranges aligned to
+    top-level Python AST function/class boundaries when possible, falling back
+    to fixed `max_lines` chunks for non-Python or oversized blocks.
+    """
+    lines = source_text.splitlines()
+    total_lines = max(1, len(lines))
+    if file_path and not file_path.endswith(".py"):
+        return [(s, min(total_lines, s + max_lines - 1)) for s in range(1, total_lines + 1, max_lines)]
+
+    try:
+        tree = ast.parse(source_text)
+    except SyntaxError:
+        return [(s, min(total_lines, s + max_lines - 1)) for s in range(1, total_lines + 1, max_lines)]
+
+    defs = [
+        (node.lineno, getattr(node, "end_lineno", node.lineno) or node.lineno)
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    if not defs:
+        return [(s, min(total_lines, s + max_lines - 1)) for s in range(1, total_lines + 1, max_lines)]
+
+    ranges: list[tuple[int, int]] = []
+    cur_start = 1
+    for d_start, d_end in defs:
+        if d_start > cur_start and (d_end - cur_start + 1) <= max_lines:
+            continue
+        if d_start > cur_start:
+            # Flush preceding lines in max_lines chunks
+            for s in range(cur_start, d_start, max_lines):
+                ranges.append((s, min(d_start - 1, s + max_lines - 1)))
+            cur_start = d_start
+        if (d_end - cur_start + 1) > max_lines:
+            for s in range(cur_start, d_end + 1, max_lines):
+                ranges.append((s, min(d_end, s + max_lines - 1)))
+            cur_start = d_end + 1
+        else:
+            ranges.append((cur_start, d_end))
+            cur_start = d_end + 1
+
+    if cur_start <= total_lines:
+        for s in range(cur_start, total_lines + 1, max_lines):
+            ranges.append((s, min(total_lines, s + max_lines - 1)))
+
+    return ranges or [(1, total_lines)]
+
+
 def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: int = 40) -> CoursePlan:
     """Build an in-depth, file-by-file CoursePlan covering every core source file."""
     base = _build_deterministic_plan(kb, repo_dir, max_chapters=2)
@@ -770,14 +863,14 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
         full_path = (repo_dir / fpath).resolve()
         if not full_path.is_file():
             continue
-        total_lines = max(1, len(full_path.read_text(encoding="utf-8", errors="replace").splitlines()))
+        full_text = full_path.read_text(encoding="utf-8", errors="replace")
+        total_lines = max(1, len(full_text.splitlines()))
         ch_id = f"ch{idx:02d}_{Path(fpath).stem}"
         scenes: list[SceneSpec] = []
         chunk_size = 75
-        part = 1
-        for start_l in range(1, total_lines + 1, chunk_size):
-            end_l = min(total_lines, start_l + chunk_size - 1)
-            part_tag = f" (Part {part})" if total_lines > chunk_size else ""
+        chunk_ranges = _ast_chunk_ranges(full_text, file_path=fpath, max_lines=chunk_size)
+        for part, (start_l, end_l) in enumerate(chunk_ranges, start=1):
+            part_tag = f" (Part {part})" if len(chunk_ranges) > 1 else ""
             scenes.append(
                 SceneSpec(
                     scene_id=f"{ch_id}_s{part:02d}",
@@ -798,7 +891,6 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
                     visual_brief={"style": "remotion_code", "mode": "code_editor", "file_path": fpath},
                 )
             )
-            part += 1
         chapters.append(
             ChapterPlan(
                 chapter_id=ch_id,
@@ -821,6 +913,22 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
     )
 
 
+def estimate_course_cost(plan: CoursePlan, quality: str = "balanced") -> dict[str, Any]:
+    """Estimate duration, LLM co-design calls, and CPU Remotion render time before Phase 4/5."""
+    scenes = [s for ch in plan.chapters for s in ch.scenes]
+    est_duration_sec = sum(max(12.0, s.duration_sec or 15.0) for s in scenes)
+    llm_calls = sum(1 for s in scenes if s.scene_kind != "contribute")
+    sec_per_scene_min = {"preview": 0.35, "balanced": 0.9, "studio": 2.2}.get(quality, 0.9)
+    return {
+        "chapters": len(plan.chapters),
+        "scenes": len(scenes),
+        "estimated_duration_sec": round(est_duration_sec, 1),
+        "estimated_llm_calls": llm_calls,
+        "estimated_render_minutes": round(len(scenes) * sec_per_scene_min, 1),
+        "quality": quality,
+    }
+
+
 def build_course_plan(
     kb: RepoKnowledgeBase,
     repo_dir: Path,
@@ -828,8 +936,16 @@ def build_course_plan(
     max_chapters: int = 4,
     use_llm: bool = True,
     full_course: bool = False,
+    mode: Optional[str] = None,
 ) -> CoursePlan:
     """Generate and save `output/<project_name>/course_plan.json`."""
+    if mode == "quick":
+        max_chapters = max(max_chapters, 6)
+    elif mode == "complete":
+        max_chapters = max(max_chapters, 14)
+    elif mode == "deep":
+        full_course = True
+
     has_key = bool(os.getenv("LLM_API_KEY") or os.getenv("LLM_BASE_URL"))
 
     if full_course:
