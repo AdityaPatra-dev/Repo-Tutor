@@ -136,10 +136,16 @@ def render_from_package(
 
     video_dir = pkg / "video"
     video_dir.mkdir(parents=True, exist_ok=True)
+    seen_scene_ids: set[str] = set()
     for ch in plan.chapters:
+        deduped_scenes = []
         for scene in ch.scenes:
+            if scene.scene_id in seen_scene_ids:
+                continue
+            seen_scene_ids.add(scene.scene_id)
             props_path = video_dir / f"{scene.scene_id}_v2_props.json"
             if not props_path.is_file():
+                deduped_scenes.append(scene)
                 continue
             out_mp4 = video_dir / f"{scene.scene_id}_v2.mp4"
             if not (out_mp4.is_file() and out_mp4.stat().st_size > 0):
@@ -158,5 +164,7 @@ def render_from_package(
                 audio_name = Path(scene.audio_path).name
                 if (pkg / "audio" / audio_name).is_file():
                     scene.audio_path = f"audio/{audio_name}"
+            deduped_scenes.append(scene)
+        ch.scenes = deduped_scenes
 
     return compose_course_video(plan, pkg)

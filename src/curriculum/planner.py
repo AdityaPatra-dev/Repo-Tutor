@@ -41,9 +41,164 @@ def _read_lines(repo_dir: Path, rel_path: str, start: int, end: int) -> str:
     return "\n".join(lines[s:e])
 
 
-def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) -> list[ChapterPlan]:
-    """Insert a Whole-Repo Overview & File Tree scene as the first scene of Chapter 1."""
+_GITHUB_LANG_COLORS: dict[str, str] = {
+    "Python": "#3572A5",
+    "JavaScript": "#f1e05a",
+    "TypeScript": "#3178c6",
+    "HTML": "#e34c26",
+    "CSS": "#563d7c",
+    "SCSS": "#c6538c",
+    "Kotlin": "#A97BFF",
+    "Java": "#b07219",
+    "Shell": "#89e051",
+    "Dockerfile": "#384d54",
+    "Go": "#00ADD8",
+    "Rust": "#dea584",
+    "C++": "#f34b7d",
+    "C": "#555555",
+    "Ruby": "#701516",
+    "PHP": "#4F5D95",
+    "Swift": "#F05138",
+    "Dart": "#00B4AB",
+    "Vue": "#41b883",
+    "Svelte": "#ff3e00",
+    "SQL": "#e38c00",
+    "Batchfile": "#C1F12E",
+    "PowerShell": "#012456",
+    "Other": "#8b949e",
+}
+
+_EXT_TO_GITHUB_LANG: dict[str, str] = {
+    ".py": "Python",
+    ".js": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".jsx": "JavaScript",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".html": "HTML",
+    ".htm": "HTML",
+    ".css": "CSS",
+    ".scss": "SCSS",
+    ".kt": "Kotlin",
+    ".kts": "Kotlin",
+    ".java": "Java",
+    ".sh": "Shell",
+    ".bash": "Shell",
+    ".zsh": "Shell",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".cpp": "C++",
+    ".cc": "C++",
+    ".cxx": "C++",
+    ".hpp": "C++",
+    ".c": "C",
+    ".h": "C",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".swift": "Swift",
+    ".dart": "Dart",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
+    ".sql": "SQL",
+    ".bat": "Batchfile",
+    ".ps1": "PowerShell",
+}
+
+_SKIP_LANG_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".gradle"}
+
+
+def _compute_language_breakdown(
+    kb: RepoKnowledgeBase,
+    repo_dir: Path | None = None,
+) -> list[dict]:
+    """Compute GitHub-style language percentages by byte count (API if available, else local Linguist-like scan)."""
+    lang_bytes: dict[str, int] = {}
+
+    # 1. Try GitHub /languages API for exact Linguist breakdown when repo_url is GitHub
+    if kb.repo_url and "github.com/" in kb.repo_url:
+        try:
+            import json as _json
+            import urllib.request
+
+            parts = kb.repo_url.rstrip("/").split("github.com/", 1)[1].split("/")
+            if len(parts) >= 2:
+                owner, repo = parts[0], parts[1].removesuffix(".git")
+                req = urllib.request.Request(
+                    f"https://api.github.com/repos/{owner}/{repo}/languages",
+                    headers={"User-Agent": "RepoTutor/1.0", "Accept": "application/vnd.github+json"},
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    if resp.status == 200:
+                        data = _json.loads(resp.read().decode("utf-8"))
+                        if isinstance(data, dict) and data:
+                            lang_bytes = {str(k): int(v) for k, v in data.items() if int(v) > 0}
+        except Exception:
+            pass
+
+    # 2. Local byte-count scan of repo_dir (matches GitHub Linguist byte weighting)
+    if not lang_bytes and repo_dir is not None and repo_dir.is_dir():
+        for p in repo_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            if any(part in _SKIP_LANG_DIRS for part in p.parts):
+                continue
+            name_low = p.name.lower()
+            if name_low == "dockerfile" or name_low.startswith("dockerfile."):
+                lang = "Dockerfile"
+            else:
+                lang = _EXT_TO_GITHUB_LANG.get(p.suffix.lower(), "")
+            if lang:
+                try:
+                    sz = p.stat().st_size
+                except OSError:
+                    sz = 0
+                if sz > 0:
+                    lang_bytes[lang] = lang_bytes.get(lang, 0) + sz
+
+    # 3. Fallback to kb.files if repo_dir wasn't available
+    if not lang_bytes:
+        for f in kb.files:
+            raw = (f.language or "").strip()
+            if not raw or raw.lower() in ("text", "markdown", "yaml", "json"):
+                continue
+            name = "JavaScript" if raw.lower() == "javascript" else (
+                "TypeScript" if raw.lower() == "typescript" else raw.capitalize()
+            )
+            weight = max(1, f.size_bytes or f.line_count or 1)
+            lang_bytes[name] = lang_bytes.get(name, 0) + weight
+
+    total = sum(lang_bytes.values()) or 1
+    ranked = sorted(lang_bytes.items(), key=lambda kv: -kv[1])
+    top = ranked[:6]
+    rest_bytes = sum(v for _, v in ranked[6:])
+    result = [
+        {
+            "name": name,
+            "percent": round(cnt * 100.0 / total, 1),
+            "color": _GITHUB_LANG_COLORS.get(name, "#8b949e"),
+        }
+        for name, cnt in top
+        if round(cnt * 100.0 / total, 1) > 0
+    ]
+    if rest_bytes > 0 and round(rest_bytes * 100.0 / total, 1) > 0:
+        result.append({
+            "name": "Other",
+            "percent": round(rest_bytes * 100.0 / total, 1),
+            "color": _GITHUB_LANG_COLORS["Other"],
+        })
+    return result
+
+
+def _inject_prerequisites(
+    chapters: list[ChapterPlan],
+    kb: RepoKnowledgeBase,
+    repo_dir: Path | None = None,
+) -> list[ChapterPlan]:
+    """Insert a Whole-Repo Overview & File Tree scene as the first scene of Chapter 1 (idempotent)."""
     if not chapters:
+        return chapters
+    if any(s.scene_id == "ch01_s00_repo_overview" for s in chapters[0].scenes):
         return chapters
 
     # Build hierarchical tree (depth=0 for root files/folders, depth=1 for representative files inside folders)
@@ -123,33 +278,8 @@ def _inject_prerequisites(chapters: list[ChapterPlan], kb: RepoKnowledgeBase) ->
         for t in (kb.tech_stack or [])[:6]
     ]
 
-    # Compute GitHub-style language percentages from source line counts
-    lang_colors = {
-        "python": "#3572A5",
-        "javascript": "#f1e05a",
-        "typescript": "#3178c6",
-        "java": "#b07219",
-        "shell": "#89e051",
-        "go": "#00ADD8",
-        "rust": "#dea584",
-        "cpp": "#f34b7d",
-        "c": "#555555",
-    }
-    lang_totals: dict[str, int] = {}
-    for f in kb.files:
-        lang = (f.language or "").lower()
-        if lang in ("", "text", "markdown", "yaml", "json"):
-            continue
-        lang_totals[lang] = lang_totals.get(lang, 0) + max(1, f.line_count)
-    total_loc = sum(lang_totals.values()) or 1
-    language_breakdown = [
-        {
-            "name": lang.capitalize() if lang != "javascript" else "JavaScript",
-            "percent": round(cnt * 100.0 / total_loc, 1),
-            "color": lang_colors.get(lang, "#8b949e"),
-        }
-        for lang, cnt in sorted(lang_totals.items(), key=lambda kv: -kv[1])[:5]
-    ]
+    # Compute GitHub-style language percentages from byte counts
+    language_breakdown = _compute_language_breakdown(kb, repo_dir=repo_dir)
     spoken_items = ", ".join(spoken_parts)
     tech_desc = ", ".join(kb.tech_stack[:4]) if kb.tech_stack else "source modules"
     ev = [EvidenceRef(file_path=ep, start_line=1, end_line=25) for ep in kb.entry_points[:2]]
@@ -325,7 +455,7 @@ def _build_deterministic_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_chapter
             )
         )
 
-    chapters = _inject_prerequisites(chapters, kb)
+    chapters = _inject_prerequisites(chapters, kb, repo_dir=repo_dir)
     chapters.append(_build_contribute_chapter(kb, order=len(chapters) + 1))
 
     return CoursePlan(
@@ -680,7 +810,7 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
         )
 
     chapters.append(_build_contribute_chapter(kb, order=len(chapters) + 1))
-    chapters = _inject_prerequisites(chapters, kb)
+    chapters = _inject_prerequisites(chapters, kb, repo_dir=repo_dir)
     return CoursePlan(
         project_name=kb.project_name,
         repo_url=kb.repo_url,
