@@ -46,6 +46,7 @@ export interface RepoIntroPayload {
   techStack?: string[];
   techStackIcons?: TechBadge[];
   languageBreakdown?: LanguageShare[];
+  langBarTriggerFrame?: number;
   cliCommand: string;
   caption: string;
   treeItems: RepoTreeItem[];

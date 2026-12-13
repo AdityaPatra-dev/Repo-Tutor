@@ -38,6 +38,7 @@ export interface RepoIntroProps {
   techStack?: string[];
   techStackIcons?: { name: string; iconUri?: string; triggerFrame?: number }[];
   languageBreakdown?: { name: string; percent: number; color: string }[];
+  langBarTriggerFrame?: number;
   provenance: ProvenanceTag;
   cliCommand: string;
   treeItems: RepoTreeItem[];
@@ -53,6 +54,7 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
   techStack,
   techStackIcons,
   languageBreakdown,
+  langBarTriggerFrame,
   provenance,
   cliCommand,
   treeItems,
@@ -86,8 +88,9 @@ export const RepoIntroScene: React.FC<RepoIntroProps> = ({
       : (techStack || []).map((name, i) => ({ name, iconUri: undefined, triggerFrame: 15 + i * 12 }));
 
   const lastBadgeFrame = badges.reduce((mx, b) => Math.max(mx, b.triggerFrame ?? 15), 24);
+  const langTrigger = langBarTriggerFrame ?? (lastBadgeFrame + 24);
   const langBarReveal = spring({
-    frame: Math.max(0, frame - lastBadgeFrame - 12),
+    frame: Math.max(0, frame - langTrigger),
     fps,
     config: SPRING_PRESETS.smooth,
   });

@@ -90,6 +90,7 @@ class RepoIntroPayload(BaseModel):
     techStack: list[str] = Field(default_factory=list)
     techStackIcons: list[TechBadgeV2] = Field(default_factory=list)
     languageBreakdown: list[LanguageShareV2] = Field(default_factory=list)
+    langBarTriggerFrame: Optional[int] = None
     cliCommand: str
     caption: str
     treeItems: list[RepoTreeItemV2] = Field(min_length=1, max_length=16)

@@ -241,21 +241,40 @@ def build_deterministic_direction(
                 for i in range(len(segs))
             ]
             raw_badges = list(scene.visual_brief.get("tech_stack_icons") or [])
+            seg0_start = windows[0][0] if windows else 0
+            seg0_end = windows[0][1] if windows else min(duration_frames - 1, 180)
+            seg0_span = max(30, seg0_end - seg0_start)
+            lang_breakdown = list(scene.visual_brief.get("language_breakdown") or [])
+            lang_bar_trigger: Optional[int] = None
             if seg0_words and raw_badges:
                 seg0_track = SceneTimingTrack(scene_id=scene.scene_id, fps=fps, duration_ms=0, words=seg0_words)
                 resolved_badges = []
                 for b_idx, b in enumerate(raw_badges):
                     tf = resolve_word_trigger_frame(seg0_track, str(b.get("name", "")))
+                    fallback_tf = int(seg0_start + 30 + (b_idx * seg0_span * 0.55) / max(1, len(raw_badges)))
                     resolved_badges.append({
                         "name": b["name"],
                         "iconUri": b.get("iconUri"),
-                        "triggerFrame": tf if tf is not None else (15 + b_idx * 12),
+                        "triggerFrame": tf if tf is not None else fallback_tf,
                     })
+                for kw in [*(str(l.get("name", "")) for l in lang_breakdown[:2]), "language", "written", "built"]:
+                    if kw:
+                        ltf = resolve_word_trigger_frame(seg0_track, kw)
+                        if ltf is not None:
+                            lang_bar_trigger = ltf
+                            break
             else:
                 resolved_badges = [
-                    {"name": b["name"], "iconUri": b.get("iconUri"), "triggerFrame": 15 + b_idx * 12}
+                    {
+                        "name": b["name"],
+                        "iconUri": b.get("iconUri"),
+                        "triggerFrame": int(seg0_start + 30 + (b_idx * seg0_span * 0.55) / max(1, len(raw_badges))),
+                    }
                     for b_idx, b in enumerate(raw_badges)
                 ]
+            if lang_bar_trigger is None:
+                last_b = max((b["triggerFrame"] for b in resolved_badges), default=seg0_start + 30)
+                lang_bar_trigger = min(max(last_b + 24, int(seg0_start + seg0_span * 0.55)), max(0, seg0_end - 15))
             return AnimationDirectionV2(
                 sceneId=scene.scene_id,
                 primitive="repo_intro",
@@ -271,7 +290,8 @@ def build_deterministic_direction(
                     previewImageUrl=_github_opengraph_url(repo_url),
                     techStack=list(scene.visual_brief.get("tech_stack") or []),
                     techStackIcons=resolved_badges,
-                    languageBreakdown=list(scene.visual_brief.get("language_breakdown") or []),
+                    languageBreakdown=lang_breakdown,
+                    langBarTriggerFrame=lang_bar_trigger,
                     cliCommand=cli_cmd,
                     caption=windows[0][2],
                     treeItems=tree_items,
@@ -431,6 +451,13 @@ def build_deterministic_direction(
                 )
                 for i in range(len(tree_items))
             ]
+        raw_badges = list(scene.visual_brief.get("tech_stack_icons") or [])
+        det_badges = [
+            {"name": b["name"], "iconUri": b.get("iconUri"), "triggerFrame": 30 + b_idx * 24}
+            for b_idx, b in enumerate(raw_badges)
+        ]
+        det_lang_breakdown = list(scene.visual_brief.get("language_breakdown") or [])
+        det_lang_trigger = max(90, (det_badges[-1]["triggerFrame"] + 24) if det_badges else 90)
         return AnimationDirectionV2(
             sceneId=scene.scene_id,
             primitive="repo_intro",
@@ -444,6 +471,10 @@ def build_deterministic_direction(
                 tagline=scene.learning_objective or scene.title,
                 repoUrl=repo_url,
                 previewImageUrl=_github_opengraph_url(repo_url),
+                techStack=list(scene.visual_brief.get("tech_stack") or []),
+                techStackIcons=det_badges,
+                languageBreakdown=det_lang_breakdown,
+                langBarTriggerFrame=det_lang_trigger,
                 cliCommand=cli_cmd,
                 caption=_shorten_caption(scene.narration_script or scene.title),
                 treeItems=tree_items,

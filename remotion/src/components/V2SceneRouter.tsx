@@ -32,6 +32,7 @@ export const V2SceneRouter: React.FC<AnimationDirectionV2> = (direction) => {
           techStack={p.techStack}
           techStackIcons={p.techStackIcons}
           languageBreakdown={p.languageBreakdown}
+          langBarTriggerFrame={p.langBarTriggerFrame}
           provenance={direction.provenance}
           cliCommand={p.cliCommand}
           treeItems={p.treeItems}
