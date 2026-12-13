@@ -89,7 +89,9 @@ async def _run_pipeline(
             for scene in ch.scenes:
                 if not scene.audio_path:
                     continue
-                mp3_path = project_out / scene.audio_path
+                mp3_path = output_dir / scene.audio_path
+                if not mp3_path.is_file():
+                    mp3_path = project_out / "audio" / Path(scene.audio_path).name
                 codesigned = scene.visual_brief.get("codesigned")
                 if isinstance(codesigned, dict) and codesigned.get("segments"):
                     seg_texts = [str(s["spoken_text"]) for s in codesigned["segments"] if s.get("spoken_text")]

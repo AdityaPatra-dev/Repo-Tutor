@@ -63,30 +63,62 @@ def _pick_h264_encoder(codec: str = "h264") -> list[str]:
     return ["-c:v", "mpeg4", "-q:v", "4"]
 
 
+def _probe_stream_duration_ms(media_path: Path, stream_type: str) -> int:
+    """Probe exact duration (ms) of a specific stream ('v' or 'a'), falling back to format duration."""
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", f"{stream_type}:0",
+                "-show_entries", "stream=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(media_path),
+            ],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        if out and out != "N/A":
+            return max(1000, int(float(out) * 1000))
+    except Exception:
+        pass
+    return _probe_duration_ms(media_path)
+
+
 def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subtitle_path: Path = None) -> None:
-    """Mux video and audio at 1920x1080@30fps + AAC, stream-copying video when no padding is needed."""
+    """Mux video and audio at 1920x1080@30fps + AAC with exact matched A/V duration."""
     audio_ms = _probe_duration_ms(audio_path)
     video_ms = _probe_duration_ms(video_path)
-    if video_ms >= audio_ms - 100 and video_ms > 0:
-        # Zero re-encoding loss: keep Remotion's crisp CRF-10 H.264 stream intact
+    target_sec = audio_ms / 1000.0
+    af_filter = f"loudnorm=I=-16:TP=-1.5:LRA=11,apad,atrim=0:{target_sec:.3f},asetpts=PTS-STARTPTS"
+
+    # Stream-copy only when video is already within ~1 frame of audio (avoid GOP/trim A/V drift)
+    if video_ms >= audio_ms and video_ms - audio_ms <= 40 and video_ms > 0:
         cmd = [
             "ffmpeg", "-y",
             "-i", str(video_path),
             "-i", str(audio_path),
             "-c:v", "copy",
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-af", af_filter,
             "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
             "-map", "0:v:0", "-map", "1:a:0",
-            "-t", f"{audio_ms / 1000.0:.3f}",
+            "-t", f"{target_sec:.3f}",
             str(output_path),
         ]
         run_ffmpeg(cmd, f"Muxed (copy) {video_path.name} + {audio_path.name}")
         return
 
-    vf_filter = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p"
+    vf_parts = []
     if video_ms < audio_ms:
         diff_sec = (audio_ms - video_ms) / 1000.0
-        vf_filter = f"tpad=stop_mode=clone:stop_duration={diff_sec:.3f},{vf_filter}"
+        vf_parts.append(f"tpad=stop_mode=clone:stop_duration={diff_sec:.3f}")
+    vf_parts.extend([
+        "scale=1920:1080:force_original_aspect_ratio=decrease",
+        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2",
+        "fps=30",
+        f"trim=0:{target_sec:.3f}",
+        "setpts=PTS-STARTPTS",
+        "format=yuv420p",
+    ])
+    vf_filter = ",".join(vf_parts)
 
     cmd = [
         "ffmpeg", "-y",
@@ -94,10 +126,10 @@ def mux_video_audio(video_path: Path, audio_path: Path, output_path: Path, subti
         "-i", str(audio_path),
         "-vf", vf_filter,
         *_pick_h264_encoder(),
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-af", af_filter,
         "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
         "-map", "0:v:0", "-map", "1:a:0",
-        "-t", f"{audio_ms / 1000.0:.3f}",
+        "-t", f"{target_sec:.3f}",
         str(output_path),
     ]
     run_ffmpeg(cmd, f"Muxed {video_path.name} + {audio_path.name}")
@@ -111,27 +143,50 @@ def mux_and_verify_v2(video_path: Path, audio_path: Path, output_path: Path) -> 
     return verify_rendered_mp4(output_path, expected_width=1920, expected_height=1080, require_audio=True)
 
 def concat_videos(input_paths: List[Path], output_path: Path) -> None:
-    """Concatenate videos with smooth 0.35s FFmpeg xfade/acrossfade transitions."""
+    """Concatenate videos with smooth 0.35s FFmpeg xfade/acrossfade transitions and zero A/V drift."""
     if len(input_paths) == 1:
         import shutil
         shutil.copy2(input_paths[0], output_path)
         print(f"✓ Copied single clip to {output_path.name}")
         return
 
+    # Batch large lists (e.g. 30+ scenes or 40+ chapters) so xfade filtergraph stays fast & reliable
+    batch_size = 10
+    if len(input_paths) > batch_size:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            intermediates: List[Path] = []
+            for b_idx in range(0, len(input_paths), batch_size):
+                chunk = input_paths[b_idx : b_idx + batch_size]
+                chunk_out = tmp_root / f"batch_{b_idx // batch_size:03d}.mp4"
+                concat_videos(chunk, chunk_out)
+                intermediates.append(chunk_out)
+            concat_videos(intermediates, output_path)
+            return
+
     try:
-        durations = [_probe_duration_ms(p) / 1000.0 for p in input_paths]
+        # Use min(video_dur, audio_dur) and trim both streams identically so xfade & acrossfade never drift
+        durations = [
+            min(_probe_stream_duration_ms(p, "v"), _probe_stream_duration_ms(p, "a")) / 1000.0
+            for p in input_paths
+        ]
         fade = 0.35
         if all(d > fade * 2 for d in durations):
             cmd = ["ffmpeg", "-y"]
             for p in input_paths:
                 cmd.extend(["-i", str(p.resolve())])
 
-            filters = [
-                f"[{i}:v]fps=30,settb=AVTB,format=yuv420p[vin{i}]"
-                for i in range(len(input_paths))
-            ]
+            filters = []
+            for i, d in enumerate(durations):
+                filters.append(
+                    f"[{i}:v]fps=30,settb=AVTB,trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vin{i}]"
+                )
+                filters.append(
+                    f"[{i}:a]atrim=0:{d:.3f},asetpts=PTS-STARTPTS[ain{i}]"
+                )
+
             v_prev = "vin0"
-            a_prev = "0:a"
+            a_prev = "ain0"
             cum_dur = durations[0]
             transitions = ["smoothleft", "wipeleft", "circleopen", "fade", "slideright"]
             for idx in range(1, len(input_paths)):
@@ -143,7 +198,7 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
                     f"[{v_prev}][vin{idx}]xfade=transition={t_name}:duration={fade}:offset={offset:.3f}[{v_out}]"
                 )
                 filters.append(
-                    f"[{a_prev}][{idx}:a]acrossfade=d={fade}[{a_out}]"
+                    f"[{a_prev}][ain{idx}]acrossfade=d={fade}[{a_out}]"
                 )
                 v_prev = v_out
                 a_prev = a_out
@@ -161,20 +216,33 @@ def concat_videos(input_paths: List[Path], output_path: Path) -> None:
             run_ffmpeg(cmd, f"Crossfaded {len(input_paths)} videos")
             return
     except Exception as exc:
-        print(f"⚠ xfade fallback to concat demuxer: {exc}")
+        print(f"⚠ xfade fallback to concat filter: {exc}")
 
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as list_file:
-        for p in input_paths:
-            list_file.write(f"file '{p.resolve()}'\n")
-        list_path = list_file.name
-    cmd = [
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-        "-vf", "fps=30,format=yuv420p", *_pick_h264_encoder(),
+    # Fallback: use FFmpeg concat filter with per-clip trim so A/V stays locked
+    durations = [
+        min(_probe_stream_duration_ms(p, "v"), _probe_stream_duration_ms(p, "a")) / 1000.0
+        for p in input_paths
+    ]
+    cmd = ["ffmpeg", "-y"]
+    for p in input_paths:
+        cmd.extend(["-i", str(p.resolve())])
+    filters = []
+    concat_inputs = []
+    for i, d in enumerate(durations):
+        filters.append(f"[{i}:v]fps=30,trim=0:{d:.3f},setpts=PTS-STARTPTS,format=yuv420p[vc{i}]")
+        filters.append(f"[{i}:a]atrim=0:{d:.3f},asetpts=PTS-STARTPTS[ac{i}]")
+        concat_inputs.append(f"[vc{i}][ac{i}]")
+    filters.append(f"{''.join(concat_inputs)}concat=n={len(input_paths)}:v=1:a=1[vout][aout]")
+    cmd.extend([
+        "-filter_complex", ";".join(filters),
+        "-map", "[vout]",
+        "-map", "[aout]",
+        *_pick_h264_encoder(),
+        "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
         str(output_path),
-    ]
-    run_ffmpeg(cmd, f"Concatenated (normalized) {len(input_paths)} videos")
-    os.unlink(list_path)
+    ])
+    run_ffmpeg(cmd, f"Concatenated (synced) {len(input_paths)} videos")
 
 def _probe_duration_ms(video_path: Path) -> int:
     try:
@@ -274,8 +342,8 @@ def compose_course_video(plan: CoursePlan, out_dir: Path) -> Path:
                 continue
 
         scene_videos: List[Path] = []
-        for scene, video_file, audio_file in resolved_pairs:
-            output_scene = ch_dir / f"{scene.scene_id}.mp4"
+        for idx, (scene, video_file, audio_file) in enumerate(resolved_pairs):
+            output_scene = ch_dir / f"{idx:03d}_{scene.scene_id}.mp4"
             mux_video_audio(video_file, audio_file, output_scene, scene.subtitle_path)
             scene_videos.append(output_scene)
         concat_videos(scene_videos, chapter_video)
