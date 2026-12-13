@@ -748,6 +748,23 @@ _CODE_EXTS = {
     ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift", ".vue", ".svelte",
 }
 
+_SKIP_EXTS = {
+    ".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".rtf",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".tiff",
+    ".mp3", ".wav", ".ogg", ".flac", ".aac", ".mp4", ".mov", ".avi", ".mkv", ".webm",
+    ".ttf", ".otf", ".woff", ".woff2", ".eot",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".whl", ".jar", ".apk", ".ipa",
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".pyc", ".pyo", ".wasm",
+    ".lock", ".db", ".sqlite", ".sqlite3", ".parquet", ".pickle", ".pkl", ".csv", ".tsv",
+    ".log", ".map", ".icns", ".storyboard", ".xib", ".pbxproj", ".plist",
+}
+
+_SKIP_FILENAMES = {
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pubspec.lock",
+    "poetry.lock", "cargo.lock", "license", "license.txt", "license.md",
+}
+
 
 def _build_feature_journey_chapter(kb: RepoKnowledgeBase, order: int = 2) -> Optional[ChapterPlan]:
     """Build a cross-file Feature Journey chapter tracing entry points through graph edges."""
@@ -852,7 +869,8 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
     sym_rank = {s.file_path: i for i, s in enumerate(kb.top_symbols)}
     code_files = [
         f for f in kb.files
-        if Path(f.path).suffix.lower() in _CODE_EXTS
+        if Path(f.path).suffix.lower() not in _SKIP_EXTS
+        and Path(f.path).name.lower() not in _SKIP_FILENAMES
         and not any(
             seg in f.path.lower()
             for seg in ("node_modules/", ".min.", "dist/", "build/", "generated_plugin_registrant", "generatedpluginregistrant")
@@ -863,6 +881,7 @@ def _build_full_course_plan(kb: RepoKnowledgeBase, repo_dir: Path, max_files: in
         key=lambda f: (
             0 if f.path in ep_set else 1,
             1 if any(r in f.path.lower() for r in _runner_dirs) else 0,
+            0 if Path(f.path).suffix.lower() in _CODE_EXTS else 1,
             sym_rank.get(f.path, 9999),
             f.path,
         )
