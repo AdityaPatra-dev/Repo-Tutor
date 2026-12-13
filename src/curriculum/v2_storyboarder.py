@@ -32,6 +32,14 @@ from src.curriculum.v2_schema import (
     TimelineSubEventV2,
     validate_direction,
 )
+from src.curriculum.v2_builders import (
+    build_diff_evolution_direction,
+    build_magic_code_direction,
+    build_memory_state_direction,
+    build_sequence_flow_direction,
+    build_word_anchored_sub_events,
+    select_primitive_for_scene,
+)
 
 
 def _extract_code(repo_dir: Path, file_path: str, start_line: int, end_line: int, max_lines: int = 80, max_cols: int = 76) -> str:
@@ -115,22 +123,17 @@ def _build_execution_sub_events(
     start_f: int,
     end_f: int,
     highlight_lines: list[int],
+    timing_track: Optional[SceneTimingTrack] = None,
+    fps: int = 30,
 ) -> list[TimelineSubEventV2]:
-    """Subdivide multi-line steps (>= 2s) into smooth ~1.5s progressive line highlights."""
-    span = end_f - start_f + 1
-    if span < 60 or len(highlight_lines) < 2:
-        return []
-    count = min(len(highlight_lines), max(2, span // 45))
-    sub_len = span // count
-    subs: list[TimelineSubEventV2] = []
-    for idx in range(count):
-        s = start_f + idx * sub_len
-        e = end_f if idx == count - 1 else (s + sub_len - 1)
-        lo = (idx * len(highlight_lines)) // count
-        hi = ((idx + 1) * len(highlight_lines)) // count
-        chunk = highlight_lines[lo:max(lo + 1, hi)]
-        subs.append(TimelineSubEventV2(startFrame=s, endFrame=e, highlightLines=chunk))
-    return subs
+    """Subdivide multi-line steps (>= 2s) into progressive line highlights anchored to WordTiming."""
+    return build_word_anchored_sub_events(
+        start_f,
+        end_f,
+        highlight_lines=highlight_lines,
+        timing_track=timing_track,
+        fps=fps,
+    )
 
 
 def _build_arch_sub_events(
@@ -138,22 +141,18 @@ def _build_arch_sub_events(
     end_f: int,
     active_nodes: list[str],
     active_edges: list[str],
+    timing_track: Optional[SceneTimingTrack] = None,
+    fps: int = 30,
 ) -> list[TimelineSubEventV2]:
-    """Subdivide multi-node/edge arch steps (>= 2s) into progressive pulses."""
-    span = end_f - start_f + 1
-    items = max(len(active_nodes), len(active_edges))
-    if span < 60 or items < 2:
-        return []
-    count = min(items, max(2, span // 45))
-    sub_len = span // count
-    subs: list[TimelineSubEventV2] = []
-    for idx in range(count):
-        s = start_f + idx * sub_len
-        e = end_f if idx == count - 1 else (s + sub_len - 1)
-        n_slice = [active_nodes[idx % len(active_nodes)]] if active_nodes else []
-        e_slice = [active_edges[idx % len(active_edges)]] if active_edges else []
-        subs.append(TimelineSubEventV2(startFrame=s, endFrame=e, activeNodes=n_slice, activeEdges=e_slice))
-    return subs
+    """Subdivide multi-node/edge arch steps (>= 2s) into progressive pulses anchored to WordTiming."""
+    return build_word_anchored_sub_events(
+        start_f,
+        end_f,
+        active_nodes=active_nodes,
+        active_edges=active_edges,
+        timing_track=timing_track,
+        fps=fps,
+    )
 
 
 def build_deterministic_direction(
@@ -163,6 +162,7 @@ def build_deterministic_direction(
     timing_track: Optional[SceneTimingTrack] = None,
     segment_windows: Optional[list[tuple[int, int]]] = None,
     seg0_words: Optional[list[WordTiming]] = None,
+    observed_trace: Any = None,
 ) -> AnimationDirectionV2:
     """
     Build a guaranteed-valid AnimationDirectionV2 from a SceneSpec and repo_dir
@@ -315,6 +315,8 @@ def build_deterministic_direction(
                         windows[i][1],
                         [str(n) for n in (segs[i].get("active_nodes") or [])],
                         [str(e) for e in (segs[i].get("active_edges") or [])],
+                        timing_track=timing_track,
+                        fps=fps,
                     ),
                 )
                 for i in range(len(segs))
@@ -364,7 +366,9 @@ def build_deterministic_direction(
                         outputLabel=str(seg.get("output_label") or "EFFECT / RETURN")[:28],
                         inputEntries=in_entries or [StateEntryV2(key="file", value=ev.file_path, status="read")],
                         outputEntries=out_entries or [StateEntryV2(key="lines", value=str(seg.get("highlight_lines")), status="added")],
-                        subEvents=_build_execution_sub_events(windows[i][0], windows[i][1], hl),
+                        subEvents=_build_execution_sub_events(
+                            windows[i][0], windows[i][1], hl, timing_track=timing_track, fps=fps
+                        ),
                     )
                 )
             return AnimationDirectionV2(
@@ -382,6 +386,35 @@ def build_deterministic_direction(
                     steps=exec_steps,
                 ),
             )
+
+        if codesigned.get("mode") == "sequence_flow":
+            seq_dir = build_sequence_flow_direction(
+                scene, repo_dir, ev_refs, windows, duration_frames, codesigned=codesigned
+            )
+            if seq_dir is not None:
+                return seq_dir
+
+        if codesigned.get("mode") == "memory_state":
+            mem_dir = build_memory_state_direction(
+                scene, ev_refs, windows, duration_frames, codesigned=codesigned, observed_trace=observed_trace
+            )
+            if mem_dir is not None:
+                return mem_dir
+
+        if codesigned.get("mode") == "magic_code":
+            code = _extract_code(repo_dir, ev_refs[0].file_path, ev_refs[0].start_line, ev_refs[0].end_line) if ev_refs else ""
+            mag_dir = build_magic_code_direction(
+                scene, ev_refs, windows, duration_frames, code_slice=code, codesigned=codesigned
+            )
+            if mag_dir is not None:
+                return mag_dir
+
+        if codesigned.get("mode") == "diff_evolution":
+            diff_dir = build_diff_evolution_direction(
+                scene, ev_refs, windows, duration_frames, codesigned=codesigned
+            )
+            if diff_dir is not None:
+                return diff_dir
 
     # 0. Whole-Repo Overview & File Tree scene -> RepoIntroPayload with GitHub preview + timed tree walk
     if scene.scene_kind == "overview" and scene.visual_brief.get("tree_items"):
@@ -520,10 +553,17 @@ def build_deterministic_direction(
             payload=TerminalDemoPayload(shellLabel="$", steps=term_steps),
         )
 
-    # 2. Architecture / data-flow scenes -> ArchFlowPayload
+    # 2. Architecture / data-flow scenes -> SequenceFlowPayload or ArchFlowPayload
     spoken_symbols = _extract_spoken_nodes(scene.narration_script)
     raw_nodes = spoken_symbols if len(spoken_symbols) >= 3 else (scene.visual_brief.get("nodes") or [])
     if scene.scene_kind in ("architecture", "overview", "data_flow") and raw_nodes:
+        selected_prim, _, _ = select_primitive_for_scene(scene)
+        if selected_prim == "sequence_flow":
+            from src.curriculum.v2_builders import _step_windows_for_scene
+            seq_windows, seq_dur = _step_windows_for_scene(scene, duration_frames, timing_track=timing_track, fps=fps)
+            seq_dir = build_sequence_flow_direction(scene, repo_dir, ev_refs, seq_windows, seq_dur)
+            if seq_dir is not None:
+                return seq_dir
         nodes = [
             ArchNodeV2(
                 id=f"n{i}",
@@ -613,6 +653,14 @@ def build_deterministic_direction(
                     activeNodes=[] if ev.target_id == "overview" else [ev.target_id],
                     activeEdges=[ev.edge_id] if ev.edge_id else [],
                     cameraFocus=ev.target_id,
+                    subEvents=_build_arch_sub_events(
+                        ev.start_frame,
+                        ev.end_frame,
+                        [] if ev.target_id == "overview" else [ev.target_id],
+                        [ev.edge_id] if ev.edge_id else [],
+                        timing_track=timing_track,
+                        fps=fps,
+                    ),
                 )
                 for ev in timed_events
             ]
@@ -634,6 +682,14 @@ def build_deterministic_direction(
                         activeNodes=[focus_node],
                         activeEdges=[edges[min(i, len(edges) - 1)].id] if edges else [],
                         cameraFocus="overview" if i == 0 or i == step_count - 1 else focus_node,
+                        subEvents=_build_arch_sub_events(
+                            start_f,
+                            end_f,
+                            [focus_node],
+                            [edges[min(i, len(edges) - 1)].id] if edges else [],
+                            timing_track=timing_track,
+                            fps=fps,
+                        ),
                     )
                 )
 
@@ -686,6 +742,27 @@ def build_deterministic_direction(
             ]
 
         step_count = len(step_windows)
+        selected_prim, confidence, _ = select_primitive_for_scene(scene, code)
+        if confidence in ("high", "medium"):
+            if selected_prim == "diff_evolution":
+                diff_dir = build_diff_evolution_direction(scene, ev_refs, step_windows, duration_frames)
+                if diff_dir is not None:
+                    return diff_dir
+            elif selected_prim == "magic_code":
+                mag_dir = build_magic_code_direction(scene, ev_refs, step_windows, duration_frames, code_slice=code)
+                if mag_dir is not None:
+                    return mag_dir
+            elif selected_prim == "memory_state":
+                mem_dir = build_memory_state_direction(
+                    scene, ev_refs, step_windows, duration_frames, code_slice=code, observed_trace=observed_trace
+                )
+                if mem_dir is not None:
+                    return mem_dir
+            elif selected_prim == "sequence_flow":
+                seq_dir = build_sequence_flow_direction(scene, repo_dir, ev_refs, step_windows, duration_frames, code_slice=code)
+                if seq_dir is not None:
+                    return seq_dir
+
         exec_steps: list[ExecutionStepV2] = []
         for i, (start_f, end_f, caption) in enumerate(step_windows):
             hl_start = min(total_lines, max(1, int(i * total_lines / step_count) + 1))
@@ -708,6 +785,13 @@ def build_deterministic_direction(
                     outputEntries=facts or [
                         StateEntryV2(key="focus", value=f"{ev.file_path}:{ev.start_line + hl_start - 1}", status="added")
                     ],
+                    subEvents=_build_execution_sub_events(
+                        start_f,
+                        end_f,
+                        list(range(hl_start, hl_end + 1)),
+                        timing_track=timing_track,
+                        fps=fps,
+                    ),
                 )
             )
         return AnimationDirectionV2(
@@ -846,7 +930,9 @@ async def codesign_scene_async(
     numbered = "\n".join(f"{i + 1:02d}: {ln}" for i, ln in enumerate(code.splitlines()))
     total_lines = max(1, len(code.splitlines()))
 
-    if scene.scene_kind in ("architecture", "overview", "data_flow"):
+    target_prim, _, _ = select_primitive_for_scene(scene, code, kb)
+
+    if scene.scene_kind in ("architecture", "overview", "data_flow") and target_prim != "sequence_flow":
         symbols = [s.name for s in (getattr(kb, "top_symbols", None) or [])[:8]]
         edges = getattr(kb, "graph_edges", None) or []
         prompt = (
@@ -889,7 +975,57 @@ async def codesign_scene_async(
             return scene
         return scene
 
-    # code_walkthrough co-design
+    if target_prim == "sequence_flow":
+        prompt = (
+            f"Project: {getattr(kb, 'project_name', repo_dir.name)}\n"
+            f"File: {ev.file_path} (snippet lines 1-{total_lines}):\n{numbered}\n\n"
+            "Co-design a sequence diagram explanation as JSON:\n"
+            '{\n'
+            '  "actors": [{"id": "a0", "label": "Caller", "kind": "file"}],\n'
+            '  "segments": [{"spoken_text": "1-2 sentences", "from": "a0", "to": "a1", "label": "call()", "kind": "request|response|async", "caption": "short <=150 chars"}]\n'
+            '}\n'
+            "Rules: 2-5 actors, 3-6 segments, every from/to MUST exist in actors[]. Return ONLY valid JSON."
+        )
+        try:
+            raw = await simple_prompt(prompt, temperature=0.3)
+            data = _extract_json_block(raw)
+            actors = data.get("actors") or []
+            segs = data.get("segments") or []
+            if len(actors) >= 2 and len(segs) >= 2:
+                narration = " ".join(str(s["spoken_text"]).strip() for s in segs if s.get("spoken_text"))
+                if len(narration) > 20:
+                    scene.narration_script = narration
+                    scene.visual_brief["codesigned"] = {"mode": "sequence_flow", "actors": actors[:6], "segments": segs[:8]}
+                    return scene
+        except Exception:
+            pass
+        return scene
+
+    if target_prim == "memory_state":
+        prompt = (
+            f"Project: {getattr(kb, 'project_name', repo_dir.name)}\n"
+            f"File: {ev.file_path} (snippet lines 1-{total_lines}):\n{numbered}\n\n"
+            "Co-design a memory/state mutation walkthrough as JSON:\n"
+            '{\n'
+            '  "segments": [\n'
+            '    {"spoken_text": "1-2 sentences", "stack_vars": [{"name": "x", "inlineValue": "1", "refId": "obj0"}], "heap_objects": [{"id": "obj0", "typeLabel": "list", "entries": [{"key": "0", "value": "val", "changed": true}]}], "caption": "short <=150 chars"}\n'
+            '  ]\n'
+            '}\n'
+            "Rules: 3-5 segments showing real variable/collection mutations from the snippet. Return ONLY valid JSON."
+        )
+        try:
+            raw = await simple_prompt(prompt, temperature=0.3)
+            data = _extract_json_block(raw)
+            segs = [s for s in (data.get("segments") or [])[:6] if s.get("spoken_text")]
+            if len(segs) >= 2:
+                scene.narration_script = " ".join(str(s["spoken_text"]).strip() for s in segs)
+                scene.visual_brief["codesigned"] = {"mode": "memory_state", "segments": segs}
+                return scene
+        except Exception:
+            pass
+        return scene
+
+    # code_walkthrough co-design (execution_trace)
     prompt = (
         f"Project: {getattr(kb, 'project_name', repo_dir.name)}\n"
         f"File: {ev.file_path} (snippet lines 1-{total_lines}):\n{numbered}\n\n"
