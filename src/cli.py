@@ -43,6 +43,7 @@ async def _run_pipeline(
     mode: Optional[str] = None,
     trace_runtime: bool = False,
     hybrid_manim: bool = False,
+    prepare_only: bool = False,
 ) -> None:
     # Phase 2: Deterministic Ingestion & Code Graph
     console.print("[bold cyan]Phase 2:[/bold cyan] Ingesting repository & building code graph...")
@@ -78,12 +79,14 @@ async def _run_pipeline(
     )
 
     if v2 and not no_llm:
-        console.print("[bold cyan]Phase 3B (V2):[/bold cyan] Co-designing narration & visual cues per scene...")
-        for ch in plan.chapters:
-            for scene in ch.scenes:
-                await codesign_scene_async(scene, repo_dir, kb=kb)
-                if "codesigned" in scene.visual_brief:
-                    console.print(f"  ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
+        all_scenes = [s for ch in plan.chapters for s in ch.scenes]
+        console.print(f"[bold cyan]Phase 3B (V2):[/bold cyan] Co-designing narration & visual cues ({len(all_scenes)} scenes)...")
+        for s_idx, scene in enumerate(all_scenes, start=1):
+            await codesign_scene_async(scene, repo_dir, kb=kb)
+            if "codesigned" in scene.visual_brief:
+                console.print(f"  [{s_idx}/{len(all_scenes)}] ✓ Co-designed {scene.scene_id} ({len(scene.visual_brief['codesigned']['segments'])} segments)")
+            else:
+                console.print(f"  [{s_idx}/{len(all_scenes)}] · Deterministic fallback for {scene.scene_id}")
 
     # Phase 4: Edge TTS Narration & Timing Sync
     console.print("[bold cyan]Phase 4:[/bold cyan] Synthesizing Edge TTS narration...")
@@ -149,52 +152,68 @@ async def _run_pipeline(
                 console.print(f"  [cyan]Hybrid Manim:[/cyan] rendering {len(manim_v2_scenes)} conceptual/math scenes...")
                 await render_all_manim_scenes(manim_v2_scenes, project_out, skip_vlm=skip_vlm)
 
-        console.print(f"[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & rendering Remotion V2 scenes (quality={quality})...")
+        console.print(f"[bold cyan]Phase 5 (V2):[/bold cyan] Storyboarding, 4-layer QA & {'exporting render_package' if prepare_only else f'rendering Remotion V2 scenes (quality={quality})'}...")
         import hashlib as _hashlib
         bundle_dir = bundle_remotion(project_out / ".remotion_bundle")
         if bundle_dir:
             console.print("  ✓ Bundled Remotion once for scene reuse")
-        for ch in plan.chapters:
-            for scene in ch.scenes:
-                if hybrid_manim and scene.video_path:
-                    continue
-                direction = build_deterministic_direction(
-                    scene,
-                    repo_dir,
-                    timing_track=timing_tracks.get(scene.scene_id),
-                    segment_windows=segment_windows_map.get(scene.scene_id),
-                    seg0_words=seg0_words_map.get(scene.scene_id),
-                    observed_trace=observed_trace,
+        all_v2_scenes = [s for ch in plan.chapters for s in ch.scenes]
+        (project_out / "video").mkdir(parents=True, exist_ok=True)
+        for v_idx, scene in enumerate(all_v2_scenes, start=1):
+            if hybrid_manim and scene.video_path:
+                continue
+            direction = build_deterministic_direction(
+                scene,
+                repo_dir,
+                timing_track=timing_tracks.get(scene.scene_id),
+                segment_windows=segment_windows_map.get(scene.scene_id),
+                seg0_words=seg0_words_map.get(scene.scene_id),
+                observed_trace=observed_trace,
+            )
+            qa = audit_direction(direction, repo_dir=repo_dir)
+            if not qa.passed:
+                console.print(
+                    f"  [yellow]QA notice ({scene.scene_id}):[/yellow] "
+                    f"geom={qa.geometric_errors} temp={qa.temporal_errors}"
                 )
-                qa = audit_direction(direction, repo_dir=repo_dir)
-                if not qa.passed:
-                    console.print(
-                        f"  [yellow]QA notice ({scene.scene_id}):[/yellow] "
-                        f"geom={qa.geometric_errors} temp={qa.temporal_errors}"
-                    )
-                cached_mp4 = project_out / "video" / f"{scene.scene_id}_v2.mp4"
-                hash_file = project_out / "video" / f"{scene.scene_id}_v2.hash"
-                scene_hash = _hashlib.sha256(
-                    f"{direction.model_dump_json(by_alias=True)}|{quality}".encode("utf-8")
-                ).hexdigest()
-                if resume and cached_mp4.is_file() and hash_file.is_file():
-                    try:
-                        if hash_file.read_text(encoding="utf-8").strip() == scene_hash:
-                            scene.video_path = str(cached_mp4.relative_to(project_out))
-                            console.print(f"  ↻ Resumed [{direction.primitive}]: {cached_mp4.name}")
-                            continue
-                    except Exception:
-                        pass
-                rendered = render_v2_direction(
-                    direction,
-                    project_out,
-                    quality=quality,
-                    bundle_dir=bundle_dir,
-                    concurrency=concurrency,
-                )
-                hash_file.write_text(scene_hash, encoding="utf-8")
-                scene.video_path = str(rendered.relative_to(project_out))
-                console.print(f"  ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
+            if prepare_only:
+                props_path = project_out / "video" / f"{scene.scene_id}_v2_props.json"
+                props_path.write_text(direction.model_dump_json(indent=2, by_alias=True), encoding="utf-8")
+                console.print(f"  [{v_idx}/{len(all_v2_scenes)}] ✓ Prepared props [{direction.primitive}]: {props_path.name}")
+                continue
+            cached_mp4 = project_out / "video" / f"{scene.scene_id}_v2.mp4"
+            hash_file = project_out / "video" / f"{scene.scene_id}_v2.hash"
+            scene_hash = _hashlib.sha256(
+                f"{direction.model_dump_json(by_alias=True)}|{quality}".encode("utf-8")
+            ).hexdigest()
+            if resume and cached_mp4.is_file() and hash_file.is_file():
+                try:
+                    if hash_file.read_text(encoding="utf-8").strip() == scene_hash:
+                        scene.video_path = str(cached_mp4.relative_to(project_out))
+                        console.print(f"  ↻ Resumed [{direction.primitive}]: {cached_mp4.name}")
+                        continue
+                except Exception:
+                    pass
+            rendered = render_v2_direction(
+                direction,
+                project_out,
+                quality=quality,
+                bundle_dir=bundle_dir,
+                concurrency=concurrency,
+            )
+            hash_file.write_text(scene_hash, encoding="utf-8")
+            scene.video_path = str(rendered.relative_to(project_out))
+            console.print(f"  [{v_idx}/{len(all_v2_scenes)}] ✓ V2 rendered [{direction.primitive}]: {rendered.name}")
+
+        if prepare_only:
+            from src.composer.render_package import export_render_package
+            (project_out / "course_plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+            pkg = export_render_package(project_out, quality=quality)
+            total_ch = len(plan.chapters)
+            mid = max(1, total_ch // 2)
+            console.print(f"\n[bold green]Prepared render_package![/bold green] {pkg}")
+            console.print(f"  Total chapters: {total_ch} | Batch A: 1..{mid} | Batch B: {mid + 1}..{total_ch}")
+            return
     else:
         # Phase 5A: Manim Conceptual & Architecture Scenes
         console.print("[bold cyan]Phase 5A:[/bold cyan] Rendering Manim scenes...")
@@ -246,6 +265,7 @@ def generate(
     mode: Optional[str] = typer.Option(None, "--mode", help="Curriculum scope: quick (6 ch), complete (14 ch), or deep (full repo)"),
     trace_runtime: bool = typer.Option(False, "--trace-runtime", help="Run opt-in sandboxed Python trace on entry points for observed state"),
     hybrid_manim: bool = typer.Option(False, "--hybrid-manim", help="Route conceptual/math scenes to Manim even in V2 mode"),
+    prepare_only: bool = typer.Option(False, "--prepare-only", help="Run prep/TTS/storyboards and export render_package/ without rendering MP4s"),
 ) -> None:
     """Generate a RepoTutor course for a repository."""
     asyncio.run(
@@ -263,6 +283,7 @@ def generate(
             mode=mode,
             trace_runtime=trace_runtime,
             hybrid_manim=hybrid_manim,
+            prepare_only=prepare_only,
         )
     )
 
