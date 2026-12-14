@@ -97,7 +97,10 @@ PYTHONPATH=. .venv/bin/python -m src.cli https://github.com/AdityaPatra-dev/Nove
 This runs ingestion, planning, LLM co-design, Edge TTS, 4-layer QA, Remotion bundling, and exports `output/Novels-World/render_package/`. At the end it prints the exact chapter split:
 `Total chapters: N | Batch A: 1..N//2 | Batch B: N//2+1..N`
 
-Upload `output/Novels-World/render_package/` as a **Kaggle Dataset** (e.g. `novels-world-render-pkg`).
+Zip `render_package/` and upload `render_package.zip` as a **Kaggle Dataset** (e.g. `novels-world-render-pkg`):
+```bash
+cd output/Novels-World && zip -r render_package.zip render_package/
+```
 
 ### Step 2 — Run 2 Parallel CPU Notebooks (0 GPU Quota)
 1. Open [`notebooks/kaggle_batch_cpu.ipynb`](notebooks/kaggle_batch_cpu.ipynb) in **two** Kaggle notebooks (`Batch-A` and `Batch-B`).
