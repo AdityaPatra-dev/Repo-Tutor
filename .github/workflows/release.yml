@@ -1,0 +1,44 @@
+name: Repo Tutor Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  release:
+    name: Build & Publish Release Bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build Source & CLI Bundles
+        run: |
+          VERSION="${GITHUB_REF_NAME:-v2.1.1}"
+          PKG_DIR="repo-tutor-${VERSION}"
+          mkdir -p "${PKG_DIR}"
+          rsync -a --exclude='.git' --exclude='.env' --exclude='*.log' \
+            --exclude='output' --exclude='__pycache__' --exclude='.pytest_cache' \
+            --exclude='dist' --exclude='build' \
+            . "${PKG_DIR}/"
+          tar -czf "repo-tutor-${VERSION}.tar.gz" "${PKG_DIR}"
+          zip -r "repo-tutor-${VERSION}.zip" "${PKG_DIR}" > /dev/null
+          sha256sum "repo-tutor-${VERSION}.tar.gz" "repo-tutor-${VERSION}.zip" > SHA256SUMS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            repo-tutor-*.tar.gz
+            repo-tutor-*.zip
+            SHA256SUMS
